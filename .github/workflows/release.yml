@@ -286,6 +286,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: aur
+          include-hidden-files: true
           path: |
             aur-build/PKGBUILD
             aur-build/.SRCINFO
@@ -419,6 +420,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      - name: Check out tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
       - name: Download published assets
         env:
           GH_TOKEN: ${{ github.token }}
