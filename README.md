@@ -25,8 +25,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/tray-icon.png" width="640" alt="Headphone dial and digit tray icons with battery rings, in colour and monochrome">
-  <br><sub>Two tray icon styles, shown at large size with battery rings · colour follows battery · light and dark monochrome</sub>
+  <img src="docs/tray-icon.png" width="640" alt="Headphone dial and compact digit tray icons in colour and monochrome">
+  <br><sub>Headphone dial and compact Digits · colour follows battery · light and dark monochrome</sub>
 </p>
 
 GSP 370 Tray is a small native Rust app for Linux. It talks directly to the
