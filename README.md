@@ -88,8 +88,8 @@ after installing.
    refresh, low-battery alerts, start-at-login, **Tray icon** and quit.
 4. **Optional:** add the **GSP 370 Battery** widget from the KDE Plasma panel's
    edit mode. It follows the **Tray icon** settings: choose **Headphone dial**
-   there to show the dial beside the percentage. The widget is not included in
-   the AppImage or Flatpak bundle.
+   there to show the dial instead of the battery text. The widget is not
+   included in the AppImage or Flatpak bundle.
 
 ```bash
 gsp370-tray --battery          # print the battery percentage
@@ -127,8 +127,8 @@ config file, and the optional Plasma widget follows the same settings.
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/plasma-widget.png" width="600" alt="KDE Plasma panel showing the optional 88% battery widget with a headphone dial next to the clock">
-  <br><sub>Optional KDE Plasma 6 panel widget — headphone dial and percentage, following the tray icon settings.</sub>
+  <img src="docs/screenshots/plasma-widget.png" width="600" alt="KDE Plasma panel showing the optional battery widget as a headphone dial next to the clock">
+  <br><sub>Optional KDE Plasma 6 panel widget — the headphone dial replaces the text, following the tray icon settings.</sub>
 </p>
 
 ## Common questions

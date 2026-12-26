@@ -298,8 +298,7 @@ reading it directly. Do not edit the file while the tray is running.
 
 The package includes the optional **GSP 370 Battery** widget for KDE Plasma 6.
 It displays the battery as normal panel text (`84%`), or as a headphone dial
-next to the percentage when the tray's **Tray icon** style is **Headphone
-dial**.
+instead of the text when the tray's **Tray icon** style is **Headphone dial**.
 
 To add it:
 
@@ -314,7 +313,8 @@ The widget:
 - shows `!` for a missing dongle, permission failure or connection error;
 - refreshes immediately when clicked;
 - follows the tray's **Tray icon** style and colour palette; **Digits** shows
-  text only, while **Headphone dial** draws the dial beside the percentage;
+  text only, while **Headphone dial** replaces the text with the dial (the
+  tooltip still shows the percentage);
 - follows the KDE panel's light/dark background in the default colour mode.
 
 To change the look, choose a style and palette in the tray's **Tray icon**

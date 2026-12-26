@@ -177,7 +177,7 @@ PlasmoidItem {
 
             PlasmaComponents3.Label {
                 id: label
-                visible: root.showCompact
+                visible: root.showCompact && !root.showDial
                 Layout.alignment: Qt.AlignVCenter
                 text: root.compactText
                 color: root.widgetTextColor

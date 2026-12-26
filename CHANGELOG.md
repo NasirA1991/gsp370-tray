@@ -6,8 +6,9 @@
 
 - **Headphone dial** tray icon style: a headphone glyph inside a thin battery
   ring, with the percentage below it on larger icons.
-- The optional KDE Plasma widget can now show the headphone dial beside the
-  percentage, following the tray icon style and its colour/monochrome palette.
+- The optional KDE Plasma widget can now show the headphone dial instead of the
+  battery text, following the tray icon style and its colour/monochrome
+  palette.
 - One **Tray icon** menu with the style group and the colour palettes below it.
 - AppImage, Flatpak and guided prebuilt archive releases, with start-at-login
   support for AppImage and Flatpak installs.

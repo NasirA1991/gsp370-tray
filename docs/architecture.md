@@ -164,7 +164,7 @@ and use white (`#ffffff`) or near-black (`#1a1a1a`) ink; battery progress is
 shown by the opacity of the ring. The Plasma widget provides a text
 alternative for users who prefer a larger, native panel label and follows the
 same style and colour settings: with **Headphone dial** selected it draws a
-small dial beside the percentage.
+small dial instead of the text.
 
 ## Configuration and desktop integration
 
