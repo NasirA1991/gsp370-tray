@@ -21,25 +21,67 @@ Click the tray icon to open the menu. It contains:
 |---|---|
 | Status line | Current headset state and battery percentage. |
 | **Sidetone** | `Off` or 10–100 % in 10 % steps. Enabled only while the headset is connected. |
-| **Fix device permissions…** | Shown only when the serial node is denied. Installs the udev rule through `pkexec`, or explains the manual commands when the rule is already present or `pkexec` is unavailable. |
+| **Fix device permissions…** | Shown only when the serial node is denied. Installs the udev rule through `pkexec`, or explains the manual commands when the rule is already present, `pkexec` is unavailable or the app runs in a Flatpak. |
 | **Refresh now** | Forces an immediate status probe. |
 | **Low battery alerts** | Enables or disables the 20 %, 10 % and 5 % notifications. |
-| **Start at login** | Creates or removes an XDG autostart entry. |
+| **Start at login** | Creates or removes an XDG autostart entry for the normal binary, the AppImage or `flatpak run`. |
+| **Tray icon** | Submenu for the icon style (**Digits**, **Headphone dial**) and colour. **Colour (follows battery)** is offered for **Headphone dial**; both styles offer **Light monochrome (dark panels)** and **Dark monochrome (light panels)**. |
 | **Quit** | Stops the tray. |
 
 The tooltip shows the same status, the last sidetone value saved from the menu,
 and the serial device path when connected.
 
 Settings are stored in `$XDG_CONFIG_HOME/gsp370-tray/config`, or
-`~/.config/gsp370-tray/config` when `XDG_CONFIG_HOME` is unset.
+`~/.config/gsp370-tray/config` when `XDG_CONFIG_HOME` is unset. A Flatpak
+install keeps its settings under
+`~/.var/app/io.github.NasirA1991.Gsp370Tray/config/gsp370-tray/config`.
+
+## Tray icon styles
+
+Inside the **Tray icon** submenu, the style group switches between two looks:
+
+- **Digits** (the default) shows the battery percentage. At 16–24 px the
+  digits fill the icon on a transparent background; at 32 px and larger they
+  sit inside a battery progress ring.
+- **Headphone dial** puts a headphone glyph inside the battery progress ring.
+  At 48 px and larger the percentage is drawn below the glyph with a `%`
+  sign; at smaller sizes the ring and glyph are used and the tooltip carries
+  the percentage.
+
+Switching from **Digits** to **Headphone dial** selects **Colour (follows
+battery)** automatically. The tray host closes the menu after any selection, so
+reopen the menu to see the colour choice.
+
+The colour group in the same submenu offers the palettes that fit the selected
+style. **Colour (follows battery)** is available only for **Headphone dial**;
+**Digits** always uses one of the two monochrome modes:
+
+- **Colour (follows battery)** (the default) adapts its text to light and dark
+  panels. The headphone glyph and ring use the state colour: green for a normal
+  charge,
+  amber at 21–40 %, orange at 11–20 %, red at 10 % or less, and muted grey
+  while the headset is off or disconnected.
+- **Light monochrome (dark panels)** uses white ink and ignores the status
+  colours, which suits dark panels.
+- **Dark monochrome (light panels)** uses near-black ink and ignores the
+  status colours, which suits light panels.
+
+The monochrome modes still show battery progress: the filled part of the ring
+is opaque while the remainder and disabled state are translucent. The style
+and colour choices are saved as `icon_style` and `icon_color` in the config
+file. If an existing config has `icon_color=color` while `icon_style=digits`,
+the tray converts it to the monochrome mode that matches the current panel.
+Switching from `digits` to `headset` selects `icon_color=color`.
 
 ## Low-battery notifications
 
 When alerts are enabled, the tray sends a desktop notification the first time
 the battery crosses 20 %, 10 % and 5 %. It does not repeat the same threshold
 until the battery has recovered above 25 % or risen by more than two percentage
-points. Notifications use `notify-send` from `libnotify`; if that command is
-missing, the tray continues to work without notifications.
+points. The tray calls the desktop notification service directly through the
+D-Bus `org.freedesktop.Notifications` interface and falls back to `notify-send`
+from `libnotify` if D-Bus fails. If neither is available, the tray continues
+to work without notifications.
 
 Desktop notification settings, such as Do Not Disturb, still apply.
 
@@ -189,12 +231,16 @@ or `~/.config/gsp370-tray/config` if `XDG_CONFIG_HOME` is unset. It is a small
 # gsp370-tray config v1
 sidetone=50
 alerts=1
+icon_style=digits
+icon_color=light
 ```
 
 | Key | Default | Meaning |
 |---|---:|---|
 | `sidetone` | `50` | Last sidetone percentage saved by the tray menu. Values 101–255 are clamped to 100; other out-of-range values are ignored. |
 | `alerts` | `1` | `0`, `false` or `no` disables low-battery notifications; any other value enables them. |
+| `icon_style` | `digits` | `digits` or `headset` (aliases `digit`, `dial` and `headset-dial` are accepted). Unknown values are ignored. |
+| `icon_color` | `color` | `color`, `light` or `dark` (aliases `colour`, `white` and `black` are accepted). `color` is only used with `icon_style=headset`; with `digits` it is converted to the `light` or `dark` mode matching the panel. `light` is for dark panels and `dark` is for light panels. Unknown values are ignored. |
 
 Unknown keys and lines without `=` are ignored. Invalid numeric values are
 ignored. The file is written atomically when a setting changes. You can edit it
@@ -207,8 +253,11 @@ $XDG_CONFIG_HOME/autostart/gsp370-tray.desktop
 ```
 
 That desktop entry runs the executable path that was current when the toggle
-was enabled. If you move or reinstall the binary, toggle the setting off and on
-again to update the path.
+was enabled. In an AppImage it runs the AppImage file named by `$APPIMAGE`; in
+a Flatpak it runs `flatpak run io.github.NasirA1991.Gsp370Tray` and writes to
+the host autostart directory (`$HOST_XDG_CONFIG_HOME/autostart`, or
+`~/.config/autostart`). If you move an AppImage or reinstall a normal binary,
+toggle the setting off and on again to update the path.
 
 ## Environment variables
 
@@ -221,10 +270,12 @@ again to update the path.
 `GSP370_TTY` is useful for tests and unusual device names. The path goes through
 the same `/dev` validation as `--device`.
 
-If `GSP370_TEXT_COLOR` is unset, the icon queries the Freedesktop
-`org.freedesktop.appearance.color-scheme` portal setting, then falls back to
-KDE's window background and `GTK_THEME`. The tray pixmap is not recoloured by
-the compositor, so the app chooses a light or dark text colour itself.
+If `GSP370_TEXT_COLOR` is unset, the **Colour** icon mode queries the
+Freedesktop `org.freedesktop.appearance.color-scheme` portal setting, then
+falls back to KDE's window background and `GTK_THEME`. The tray pixmap is not
+recoloured by the compositor, so the app chooses a light or dark text colour
+itself. The two monochrome modes use their fixed ink colour instead and ignore
+`GSP370_TEXT_COLOR` and the state accents.
 
 ## Status cache
 
@@ -246,8 +297,9 @@ reading it directly. Do not edit the file while the tray is running.
 ## KDE Plasma widget
 
 The package includes the optional **GSP 370 Battery** widget for KDE Plasma 6.
-It displays the battery as normal panel text, for example `84%`, instead of a
-22 px tray icon.
+It displays the battery as normal panel text (`84%`), or as a headphone dial
+next to the percentage when the tray's **Tray icon** style is **Headphone
+dial**.
 
 To add it:
 
@@ -261,7 +313,13 @@ The widget:
 - hides while the headset is off;
 - shows `!` for a missing dongle, permission failure or connection error;
 - refreshes immediately when clicked;
-- follows the KDE panel's light/dark background.
+- follows the tray's **Tray icon** style and colour palette; **Digits** shows
+  text only, while **Headphone dial** draws the dial beside the percentage;
+- follows the KDE panel's light/dark background in the default colour mode.
+
+To change the look, choose a style and palette in the tray's **Tray icon**
+menu. The widget reads the same config file on its next refresh; click the
+widget to apply it immediately.
 
 It invokes `gsp370-tray --status`, looking for the binary in
 `~/.local/bin`, `/usr/bin` and `/usr/local/bin`, in that order. If the widget
@@ -272,8 +330,9 @@ desktops.
 ## Desktop integration
 
 The desktop entry starts `gsp370-tray` without a terminal. The icon is
-`gsp370-tray.svg`. The app does not create a log file; run it from a terminal
-to see error messages:
+`gsp370-tray.svg`; the Flatpak and AppImage bundles use the reverse-DNS
+desktop entry and icon `io.github.NasirA1991.Gsp370Tray`. The app does not
+create a log file; run it from a terminal to see error messages:
 
 ```bash
 gsp370-tray --device /dev/ttyACM0

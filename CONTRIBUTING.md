@@ -14,7 +14,8 @@ deliberately unprobed.
 Use the [issue tracker](https://github.com/NasirA1991/gsp370-tray/issues).
 For device problems, include the outputs listed in
 [Troubleshooting](docs/troubleshooting.md#collecting-information-for-a-bug-report)
-and say whether you installed from the AUR, the prebuilt archive or source.
+and say whether you installed from the AUR, the AppImage, the Flatpak, the
+prebuilt archive or source.
 
 Please do not include secrets, private keys or unrelated personal information
 in an issue. The app does not need any credentials to run.
@@ -32,6 +33,8 @@ Requirements:
 - Python 3 for the pseudo-terminal tests
 - `make` for the convenience targets (optional; the cargo commands below work
   without it)
+- Optional packaging tools: `flatpak`/`flatpak-builder`, `appstreamcli` and
+  `desktop-file-validate` for building and validating the release bundles
 
 ```bash
 git clone https://github.com/NasirA1991/gsp370-tray.git
@@ -62,6 +65,9 @@ emulates the dongle over a pseudo-terminal. See
 | `make fmt` | Applies `cargo fmt` (writes changes) |
 | `make clippy` | Clippy with warnings denied |
 | `make check` | `fmt`, clippy, unit tests and PTY suite |
+| `make validate` | Cargo source manifest, AppStream and desktop-file checks |
+| `make appimage` | Builds the x86_64 AppImage into `dist/` |
+| `make flatpak` | Builds the x86_64 Flatpak bundle into `dist/` |
 
 CI runs the checks from a clean checkout. The equivalent local commands are:
 
@@ -123,7 +129,10 @@ preserve valid links and commands; see [Documentation](#documentation).
 Documentation is part of the change, not an afterthought:
 
 - `README.md` is the entry point; keep it short and link to the detailed docs.
-- `docs/installation.md` covers AUR, prebuilt and source installs.
+- `docs/README.md` indexes the user guides and points to the contributor and
+  security documents.
+- `docs/installation.md` covers AUR, AppImage, Flatpak, prebuilt and source
+  installs, plus package validation and building release bundles.
 - `docs/usage.md` covers the tray, CLI, config, environment and widget.
 - `docs/troubleshooting.md` covers user-visible failures.
 - `docs/architecture.md` covers internals and test strategy.
@@ -141,8 +150,12 @@ Releases are tag-driven and are performed by the maintainer:
 1. Update the version in `rust/Cargo.toml` and `rust/Cargo.lock`.
 2. Move the changelog entry into a dated version section.
 3. Commit, push `main`, and push an annotated `v*` tag.
-4. The release workflow tests and builds the source, binary and Arch packages,
-   publishes the GitHub release, then updates AUR.
+4. The release workflow tests the source and builds the source archive, binary
+   archive, AppImage, Flatpak and Arch package as separate jobs.
+5. It publishes the GitHub release with `SHA256SUMS`, updates AUR from the
+   uploaded source archive, and then a final verification job downloads the
+   published files and re-runs the archive, binary, AppImage, Flatpak and
+   source-build checks.
 
 The AUR SSH key is a repository secret and must never be committed or printed.
 Do not create release assets manually; the workflow produces the source

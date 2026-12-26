@@ -108,6 +108,20 @@ sudo udevadm trigger --subsystem-match=tty
 
 Then unplug and replug the dongle.
 
+The AppImage uses **Fix device permissions…** in the tray menu to install its
+bundled rule. A Flatpak cannot write `/etc/udev/rules.d`; the menu shows this
+host-side command instead:
+
+```bash
+flatpak run --command=cat io.github.NasirA1991.Gsp370Tray \
+  /app/share/gsp370-tray/70-gsp370.rules \
+  | sudo tee /etc/udev/rules.d/70-gsp370.rules >/dev/null
+sudo udevadm control --reload-rules
+sudo udevadm trigger --subsystem-match=tty
+```
+
+Replug the dongle afterward.
+
 If your system does not apply logind seat ACLs, find the available tty group
 and add your user to it, then log out and back in:
 
@@ -169,15 +183,23 @@ the menu if needed.
 
 ## No low-battery notifications
 
-Notifications require `notify-send`:
+The tray first calls `org.freedesktop.Notifications` on the session D-Bus and
+falls back to `notify-send` from `libnotify` if that fails. Check that a
+notification service owns the bus name:
 
 ```bash
+busctl --user status org.freedesktop.Notifications
 command -v notify-send
 notify-send "GSP 370" "Notification test"
 ```
 
-If the test notification does not appear, check the desktop's notification
-settings and Do Not Disturb mode before troubleshooting the app.
+If `busctl` reports that the name is not owned, the session has no notification
+daemon or it has crashed; start or restart your desktop's notification
+service. If the test notification appears but the tray's notifications do not,
+check the desktop's notification settings and Do Not Disturb mode. In a
+Flatpak, make sure the bundle was built with
+`--talk-name=org.freedesktop.Notifications` (the supplied manifest includes
+it).
 
 The tray sends notifications at 20 %, 10 % and 5 %. Each threshold fires once
 until the battery recovers above 25 % or rises by more than two percentage
@@ -186,6 +208,26 @@ alerts** is enabled, or inspect the `alerts` key in the config file. See
 [Usage](usage.md#low-battery-notifications).
 
 Notifications are sent only while the tray is running.
+
+## AppImage does not start
+
+Check the file and its checksum first:
+
+```bash
+sha256sum -c --ignore-missing SHA256SUMS
+./gsp370-tray-<version>-x86_64.AppImage --version
+```
+
+If the error mentions FUSE, install `libfuse2` (the package name varies by
+distribution) or run the AppImage with `--appimage-extract-and-run`:
+
+```bash
+./gsp370-tray-<version>-x86_64.AppImage --appimage-extract-and-run
+```
+
+The AppImage is x86_64-only. A `permission` state is the udev rule, not a
+broken AppImage; see **Permission denied** above and use **Fix device
+permissions…** in the tray menu.
 
 ## Plasma widget problems
 
@@ -217,6 +259,10 @@ The widget hides while the headset is off, matching the tray's **only show when
 relevant** behaviour. This is not a crash. Click the widget to refresh it
 immediately.
 
+The widget follows the tray's **Tray icon** style and palette. If it still
+shows text after you select **Headphone dial**, click the widget to refresh
+immediately or wait for its 60-second refresh.
+
 ## Start at login does not work
 
 The tray's toggle writes:
@@ -226,8 +272,17 @@ The tray's toggle writes:
 ```
 
 Check that the file exists and that its `Exec=` path is still valid. The path
-is captured when the toggle is enabled, so moving or reinstalling the binary
-requires toggling the setting off and on again.
+is captured when the toggle is enabled. A normal install stores the executable
+path, an AppImage stores the AppImage file from `$APPIMAGE`, and a Flatpak
+stores `flatpak run io.github.NasirA1991.Gsp370Tray`. Moving an AppImage or
+reinstalling a normal binary requires toggling the setting off and on again.
+
+In a Flatpak, the entry is written to the host's autostart directory
+(`$HOST_XDG_CONFIG_HOME/autostart`, or `~/.config/autostart` when the host does
+not set `XDG_CONFIG_HOME`) rather than the sandbox's private config directory.
+The bundle's `--filesystem=xdg-config/autostart:create` permission is required
+for this to work. The host cannot execute the binary inside `/app`, so the
+`Exec=` line uses `flatpak run`.
 
 The desktop session must support XDG autostart. If the process starts but no
 icon is visible, check the **No tray icon** section above; the headset may
@@ -262,7 +317,8 @@ Also mention:
 
 - distribution and version;
 - desktop environment and Plasma version, if relevant;
-- whether you installed from the AUR, the prebuilt archive or source;
+- whether you installed from the AUR, the AppImage, the Flatpak, the prebuilt
+  archive or source;
 - whether `--probe` succeeds as root (this helps separate permissions from
   protocol problems);
 - any terminal output from the tray.

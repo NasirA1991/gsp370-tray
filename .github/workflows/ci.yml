@@ -88,3 +88,74 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           working-directory: rust
+
+  appimage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Install metadata validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y appstream desktop-file-utils
+
+      - name: Validate package metadata
+        run: |
+          appstreamcli validate --no-net packaging/io.github.NasirA1991.Gsp370Tray.metainfo.xml
+          desktop-file-validate packaging/gsp370-tray.desktop
+          desktop-file-validate packaging/io.github.NasirA1991.Gsp370Tray.desktop
+          python3 scripts/generate-cargo-sources.py --check
+
+      - name: Build and smoke-test AppImage
+        run: |
+          set -euo pipefail
+          ./packaging/appimage/build.sh dist
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -n1)"
+          image="dist/gsp370-tray-${version}-x86_64.AppImage"
+          "$image" --appimage-extract-and-run --version | grep -Fx "gsp370-tray $version"
+          work="$(mktemp -d)"
+          (cd "$work" && "$GITHUB_WORKSPACE/$image" --appimage-extract >/dev/null)
+          test -x "$work/squashfs-root/AppRun"
+          "$work/squashfs-root/AppRun" --version | grep -Fx "gsp370-tray $version"
+
+  flatpak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Flatpak tooling and runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder appstream desktop-file-utils
+          sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          sudo flatpak install -y --noninteractive flathub \
+            org.freedesktop.Platform//25.08 \
+            org.freedesktop.Sdk//25.08 \
+            org.freedesktop.Sdk.Extension.rust-stable//25.08
+
+      - name: Validate package metadata
+        run: |
+          appstreamcli validate --no-net packaging/io.github.NasirA1991.Gsp370Tray.metainfo.xml
+          desktop-file-validate packaging/gsp370-tray.desktop
+          desktop-file-validate packaging/io.github.NasirA1991.Gsp370Tray.desktop
+          python3 scripts/generate-cargo-sources.py --check
+
+      - name: Build and smoke-test Flatpak bundle
+        run: |
+          set -euo pipefail
+          ./packaging/flatpak/build.sh dist
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -n1)"
+          sudo flatpak install -y --noninteractive "dist/gsp370-tray-${version}-x86_64.flatpak"
+          flatpak run --command=gsp370-tray \
+            io.github.NasirA1991.Gsp370Tray --version | grep -Fx "gsp370-tray $version"

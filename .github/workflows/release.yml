@@ -12,7 +12,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
@@ -22,8 +22,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  source:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.prepare.outputs.version }}
+      source_sha256: ${{ steps.prepare.outputs.source_sha256 }}
     steps:
       - name: Check out tag
         uses: actions/checkout@v4
@@ -47,6 +50,7 @@ jobs:
           python3 tests/e2e_pty.py ./rust/target/release/gsp370-tray
 
       - name: Prepare release bundles
+        id: prepare
         run: |
           set -euo pipefail
           VERSION="${TAG#v}"
@@ -96,18 +100,158 @@ jobs:
               ./uninstall.sh
 
           The uninstaller removes the autostart entry and keeps your config.
-          See README.md and docs/installation.md for manual paths and
-          troubleshooting.
+          For an AppImage or Flatpak, use the assets published on the GitHub
+          release and docs/installation.md for manual paths and troubleshooting.
           EOF
           tar --sort=name --mtime='2026-01-01 00:00:00 UTC' \
             --owner=0 --group=0 --numeric-owner \
             -C /tmp/gsp370-binary -cf /tmp/gsp370-binary.tar "gsp370-tray-$VERSION"
           gzip -9n -c /tmp/gsp370-binary.tar > "dist/gsp370-tray-$VERSION-x86_64.tar.gz"
 
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "SOURCE_SHA256=$(sha256sum "dist/gsp370-tray-$VERSION-source.tar.gz" | awk '{print $1}')" >> "$GITHUB_ENV"
+          SOURCE_SHA256="$(sha256sum "dist/gsp370-tray-$VERSION-source.tar.gz" | awk '{print $1}')"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "source_sha256=$SOURCE_SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Upload source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: source
+          path: dist/gsp370-tray-*-source.tar.gz
+
+      - name: Upload binary archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: binary
+          path: dist/gsp370-tray-*-x86_64.tar.gz
+
+      - name: Upload release binary for AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-binary
+          path: rust/target/release/gsp370-tray
+
+  appimage:
+    needs: source
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - name: Download release binary
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-binary
+          path: rust/target/release
+
+      - name: Install metadata validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y appstream desktop-file-utils
+
+      - name: Validate package metadata
+        run: |
+          appstreamcli validate --no-net packaging/io.github.NasirA1991.Gsp370Tray.metainfo.xml
+          desktop-file-validate packaging/gsp370-tray.desktop
+          desktop-file-validate packaging/io.github.NasirA1991.Gsp370Tray.desktop
+          python3 scripts/generate-cargo-sources.py --check
+
+      - name: Build AppImage
+        env:
+          SKIP_BUILD: "1"
+        run: |
+          chmod +x rust/target/release/gsp370-tray
+          ./packaging/appimage/build.sh dist
+
+      - name: Smoke-test AppImage
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          image="dist/gsp370-tray-${VERSION}-x86_64.AppImage"
+          test -x "$image"
+          "$image" --appimage-extract-and-run --version | grep -Fx "gsp370-tray $VERSION"
+          work="$(mktemp -d)"
+          (cd "$work" && "$GITHUB_WORKSPACE/$image" --appimage-extract >/dev/null)
+          test -x "$work/squashfs-root/AppRun"
+          test -x "$work/squashfs-root/usr/bin/gsp370-tray"
+          test -f "$work/squashfs-root/usr/share/metainfo/io.github.NasirA1991.Gsp370Tray.appdata.xml"
+          test -f "$work/squashfs-root/usr/share/icons/hicolor/scalable/apps/io.github.NasirA1991.Gsp370Tray.svg"
+          "$work/squashfs-root/AppRun" --version | grep -Fx "gsp370-tray $VERSION"
+
+      - name: Upload AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: dist/gsp370-tray-*-x86_64.AppImage
+
+  flatpak:
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - name: Install Flatpak tooling and runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder appstream desktop-file-utils
+          sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          sudo flatpak install -y --noninteractive flathub \
+            org.freedesktop.Platform//25.08 \
+            org.freedesktop.Sdk//25.08 \
+            org.freedesktop.Sdk.Extension.rust-stable//25.08
+
+      - name: Validate package metadata
+        run: |
+          appstreamcli validate --no-net packaging/io.github.NasirA1991.Gsp370Tray.metainfo.xml
+          desktop-file-validate packaging/gsp370-tray.desktop
+          desktop-file-validate packaging/io.github.NasirA1991.Gsp370Tray.desktop
+          python3 scripts/generate-cargo-sources.py --check
+
+      - name: Build Flatpak bundle
+        run: ./packaging/flatpak/build.sh dist
+
+      - name: Smoke-test Flatpak bundle
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          bundle="dist/gsp370-tray-${VERSION}-x86_64.flatpak"
+          sudo flatpak install -y --noninteractive "$bundle"
+          flatpak run --command=gsp370-tray \
+            io.github.NasirA1991.Gsp370Tray --version | grep -Fx "gsp370-tray $VERSION"
+
+      - name: Upload Flatpak bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: flatpak
+          path: dist/gsp370-tray-*-x86_64.flatpak
+
+  arch:
+    needs: source
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - name: Download source archive
+        uses: actions/download-artifact@v4
+        with:
+          name: source
+          path: dist
 
       - name: Build Arch package
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+          SOURCE_SHA256: ${{ needs.source.outputs.source_sha256 }}
         run: |
           set -euo pipefail
           rm -rf aur-build
@@ -132,16 +276,71 @@ jobs:
 
           cp aur-build/*.pkg.tar.zst dist/
 
+      - name: Upload Arch package
+        uses: actions/upload-artifact@v4
+        with:
+          name: arch
+          path: dist/gsp370-tray-*-x86_64.pkg.tar.zst
+
+      - name: Upload AUR metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: aur
+          path: |
+            aur-build/PKGBUILD
+            aur-build/.SRCINFO
+            aur-build/gsp370-tray.install
+
+  release:
+    needs: [source, appimage, flatpak, arch]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: source
+          path: dist
+
+      - name: Download binary archive
+        uses: actions/download-artifact@v4
+        with:
+          name: binary
+          path: dist
+
+      - name: Download AppImage
+        uses: actions/download-artifact@v4
+        with:
+          name: appimage
+          path: dist
+
+      - name: Download Flatpak bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: flatpak
+          path: dist
+
+      - name: Download Arch package
+        uses: actions/download-artifact@v4
+        with:
+          name: arch
+          path: dist
+
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.source.outputs.version }}
         run: |
           set -euo pipefail
           cd dist
           sha256sum \
             "gsp370-tray-$VERSION-source.tar.gz" \
             "gsp370-tray-$VERSION-x86_64.tar.gz" \
+            "gsp370-tray-$VERSION-x86_64.AppImage" \
+            "gsp370-tray-$VERSION-x86_64.flatpak" \
             "gsp370-tray-$VERSION-1-x86_64.pkg.tar.zst" > SHA256SUMS
+          cat SHA256SUMS
           cd ..
 
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -150,10 +349,7 @@ jobs:
             gh release create "$TAG" \
               --title "GSP 370 Tray $VERSION" \
               --generate-notes \
-              "dist/gsp370-tray-$VERSION-source.tar.gz" \
-              "dist/gsp370-tray-$VERSION-x86_64.tar.gz" \
-              "dist/gsp370-tray-$VERSION-1-x86_64.pkg.tar.zst" \
-              dist/SHA256SUMS
+              dist/*
           fi
           # A release created while a tag is being moved can end up as a draft.
           # AUR must see a public URL before we push its PKGBUILD.
@@ -169,6 +365,16 @@ jobs:
             fi
             sleep 5
           done
+
+  aur:
+    needs: [source, arch, release]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download AUR metadata
+        uses: actions/download-artifact@v4
+        with:
+          name: aur
+          path: aur-build
 
       - name: Publish AUR package
         env:
@@ -199,5 +405,95 @@ jobs:
             echo "AUR is already up to date."
             exit 0
           fi
-          git commit -m "Update to $VERSION"
+          git commit -m "Update to ${{ needs.source.outputs.version }}"
           git push origin master
+
+  verify:
+    needs: [source, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Download published assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p verify
+          gh release download "$TAG" --dir verify --clobber
+          ls -lh verify
+
+      - name: Verify checksums and archive contents
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd verify
+          for asset in \
+            "gsp370-tray-$VERSION-source.tar.gz" \
+            "gsp370-tray-$VERSION-x86_64.tar.gz" \
+            "gsp370-tray-$VERSION-x86_64.AppImage" \
+            "gsp370-tray-$VERSION-x86_64.flatpak" \
+            "gsp370-tray-$VERSION-1-x86_64.pkg.tar.zst"; do
+            test -f "$asset"
+          done
+          sha256sum -c SHA256SUMS
+
+          mkdir -p "$RUNNER_TEMP/source-check" "$RUNNER_TEMP/binary-check"
+          tar -xzf "gsp370-tray-$VERSION-source.tar.gz" -C "$RUNNER_TEMP/source-check"
+          test ! -d "$RUNNER_TEMP/source-check/gsp370-tray-$VERSION/packaging/aur"
+          tar -xzf "gsp370-tray-$VERSION-x86_64.tar.gz" -C "$RUNNER_TEMP/binary-check"
+          test -f "$RUNNER_TEMP/binary-check/gsp370-tray-$VERSION/gsp370-tray.desktop"
+          test -f "$RUNNER_TEMP/binary-check/gsp370-tray-$VERSION/70-gsp370.rules"
+          test -d "$RUNNER_TEMP/binary-check/gsp370-tray-$VERSION/gsp370battery"
+
+          tar --zstd -tf "gsp370-tray-$VERSION-1-x86_64.pkg.tar.zst" > "$RUNNER_TEMP/arch-files"
+          grep -Fx 'usr/bin/gsp370-tray' "$RUNNER_TEMP/arch-files"
+          grep -Fx 'usr/share/applications/gsp370-tray.desktop' "$RUNNER_TEMP/arch-files"
+          grep -Fx 'usr/lib/udev/rules.d/70-gsp370.rules' "$RUNNER_TEMP/arch-files"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify source archive builds
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/source-check/gsp370-tray-$VERSION"
+          cargo test --locked --manifest-path "$src/rust/Cargo.toml"
+          cargo build --release --locked --manifest-path "$src/rust/Cargo.toml"
+          "$src/rust/target/release/gsp370-tray" --version | grep -Fx "gsp370-tray $VERSION"
+          python3 "$src/tests/e2e_pty.py" "$src/rust/target/release/gsp370-tray"
+
+      - name: Verify binary archive and AppImage
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          binary="$RUNNER_TEMP/binary-check/gsp370-tray-$VERSION/gsp370-tray"
+          "$binary" --version | grep -Fx "gsp370-tray $VERSION"
+
+          image="$PWD/verify/gsp370-tray-$VERSION-x86_64.AppImage"
+          chmod +x "$image"
+          "$image" --appimage-extract-and-run --version | grep -Fx "gsp370-tray $VERSION"
+          appdir="$RUNNER_TEMP/appimage-check"
+          mkdir -p "$appdir"
+          (cd "$appdir" && "$image" --appimage-extract >/dev/null)
+          test -x "$appdir/squashfs-root/AppRun"
+          test -x "$appdir/squashfs-root/usr/bin/gsp370-tray"
+          test -f "$appdir/squashfs-root/usr/share/metainfo/io.github.NasirA1991.Gsp370Tray.appdata.xml"
+          "$appdir/squashfs-root/AppRun" --version | grep -Fx "gsp370-tray $VERSION"
+
+      - name: Verify Flatpak bundle
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y flatpak
+          sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          sudo flatpak install -y --noninteractive flathub org.freedesktop.Platform//25.08
+          sudo flatpak install -y --noninteractive \
+            "verify/gsp370-tray-$VERSION-x86_64.flatpak"
+          flatpak run --command=gsp370-tray \
+            io.github.NasirA1991.Gsp370Tray --version | grep -Fx "gsp370-tray $VERSION"

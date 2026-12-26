@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+APPDIR="$(dirname "$(readlink -f "$0")")"
+export APPDIR
+exec "$APPDIR/usr/bin/gsp370-tray" "$@"

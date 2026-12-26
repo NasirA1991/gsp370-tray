@@ -1,279 +1,183 @@
-# GSP 370 Tray
+<p align="center">
+  <img src="packaging/gsp370-tray.svg" width="88" alt="">
+</p>
 
-A small Linux tray application for the **Sennheiser/EPOS GSP 370** wireless
-headset. It shows the headset battery percentage, lets you set sidetone from
-the tray menu, and warns when the battery is low.
+<h1 align="center">GSP 370 Tray</h1>
 
-The app talks to the GSP 370 dongle directly over its CDC-ACM serial interface.
-It does not need Qt, GTK, a web view, or an audio server.
+<p align="center">
+  <strong>Keep an eye on your Sennheiser/EPOS GSP 370 on Linux.</strong><br>
+  See the battery percentage, set sidetone and get low-battery alerts from the system tray.
+</p>
 
-[![AUR version](https://img.shields.io/aur/version/gsp370-tray?label=AUR)](https://aur.archlinux.org/packages/gsp370-tray)
+<p align="center">
+  <a href="https://github.com/NasirA1991/gsp370-tray/releases/latest"><img src="https://img.shields.io/github/v/release/NasirA1991/gsp370-tray?label=release" alt="Latest release"></a>
+  <a href="https://aur.archlinux.org/packages/gsp370-tray"><img src="https://img.shields.io/aur/version/gsp370-tray?label=AUR" alt="Arch User Repository"></a>
+  <a href="https://github.com/NasirA1991/gsp370-tray/actions/workflows/ci.yml"><img src="https://github.com/NasirA1991/gsp370-tray/actions/workflows/ci.yml/badge.svg" alt="Build and tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/NasirA1991/gsp370-tray" alt="MIT licence"></a>
+</p>
 
-## Screenshots
+<p align="center">
+  <a href="#install"><strong>Install</strong></a> &nbsp; · &nbsp;
+  <a href="#screenshots">Screenshots</a> &nbsp; · &nbsp;
+  <a href="#tray-icons">Tray icons</a> &nbsp; · &nbsp;
+  <a href="docs/troubleshooting.md">Get help</a> &nbsp; · &nbsp;
+  <a href="docs/README.md">All guides</a>
+</p>
 
-![Tray menu showing battery percentage, device path, sidetone, low-battery alerts and start-at-login](docs/screenshots/tray-menu.png)
+<p align="center">
+  <img src="docs/tray-icon.png" width="640" alt="Headphone dial and digit tray icons with battery rings, in colour and monochrome">
+  <br><sub>Two tray icon styles, shown at large size with battery rings · colour follows battery · light and dark monochrome</sub>
+</p>
 
-*Battery status, sidetone, alerts and startup controls in the tray menu. The
-menu header repeats the battery and device information from the tooltip, which
-is dismissed when the menu opens.*
+GSP 370 Tray is a small native Rust app for Linux. It talks directly to the
+GSP 370 USB dongle over its serial interface — no Qt, GTK, web view, audio
+server or separate daemon needed.
 
-![KDE Plasma 6 panel widget showing 80% battery next to the clock](docs/screenshots/plasma-widget.png)
+## What it does
 
-*The optional KDE Plasma 6 panel widget.*
+- **Battery at a glance** — battery percentage in the tray icon and tooltip,
+  with automatic reconnection when the headset is switched back on.
+- **Sidetone from the tray** — turn sidetone off or pick a level in 10 % steps,
+  or set it from a script with `--set-sidetone`.
+- **Two tray icon styles** — compact **Digits**, or a **Headphone dial** with a
+  battery ring. Both offer light and dark monochrome palettes; the dial can
+  also follow the battery level in colour.
+- **Low-battery alerts** — desktop notifications at 20 %, 10 % and 5 %.
+- **Start at login** — works for normal installs, AppImage and Flatpak.
+- **Optional KDE Plasma 6 widget** — battery text or a headphone dial, following
+  your tray icon style and palette.
+- **Scriptable CLI** — `--battery`, `--probe`, `--status` and `--set-sidetone`.
 
-## Features
+## Supported hardware
 
-### Battery monitoring
+| Headset | USB ID | Status |
+| --- | --- | --- |
+| **Sennheiser / EPOS GSP 370** | `1395:009a` | Tested with the GSP 370 USB dongle |
 
-- Battery percentage in the tray icon and tooltip
-- Transparent icon whose text adapts to light and dark panels
-- Low-battery notifications at 20 %, 10 % and 5 %
-- Headset on/off detection and automatic reconnection
-
-### Sidetone control
-
-- Ten-percent steps from the tray menu
-- Scriptable `--set-sidetone` for a specific percentage
-- The menu remembers the last menu-selected value; see the read-back
-  limitation below
-
-### Desktop integration
-
-- StatusNotifierItem tray (tested on KDE Plasma 6)
-- Optional KDE Plasma 6 panel widget that renders the percentage as native
-  panel text
-- Start-at-login toggle
-
-### Automation and lightweight operation
-
-- Scriptable CLI: `--battery`, `--probe`, `--status`, `--set-sidetone`
-- Machine-readable status for scripts and the Plasma widget
-- Small native Rust binary; no Qt, GTK, web view, audio processing, separate
-  daemon or network service
-
-## Requirements
-
-**Required**
-
-- Linux with a StatusNotifierItem-compatible tray host. The app is developed
-  and tested on KDE Plasma 6 with CachyOS; other compliant hosts may work but
-  are not tested.
-- A Sennheiser/EPOS GSP 370 headset and its USB dongle (`1395:009a`). Other
-  headset models are not supported.
-- Read/write access to the dongle's CDC-ACM serial interface. The packaged
-  udev rule grants this to the active seat; systems without logind can use the
-  distribution's tty group (`uucp` on Arch, usually `dialout` elsewhere).
-- A running D-Bus session for StatusNotifierItem.
-
-**Optional**
-
-- `notify-send` from `libnotify` for low-battery notifications. The app works
-  without it; only the notifications are skipped.
-- KDE Plasma 6 and `plasma-workspace` for the optional panel widget.
-- `pkexec` (polkit) for **Fix device permissions…** in the tray menu. Without
-  it, the menu still shows the manual udev commands.
-
-Desktop support: KDE Plasma 6 works out of the box. GNOME needs the AppIndicator
-and KStatusNotifierItem Support extension; other desktops need a working
-StatusNotifierItem host.
-
-Runtime packages for notifications and the optional widget:
-
-| Distribution | `notify-send` | Plasma widget |
-|---|---|---|
-| Arch / CachyOS | `libnotify` | `plasma-workspace` |
-| Debian / Ubuntu | `libnotify-bin` | `plasma-workspace` |
-| Fedora | `libnotify` | `plasma-workspace` |
-| openSUSE | `libnotify-tools` | `plasma-workspace` |
+Only the GSP 370 is supported. The app uses the dongle's CDC-ACM serial
+interface, so the headset must be paired with its dongle.
 
 ## Install
 
-### Arch Linux / CachyOS (AUR)
+| If you use… | Start here |
+| --- | --- |
+| Arch Linux, CachyOS or another Arch derivative | `paru -S gsp370-tray` or `yay -S gsp370-tray` |
+| A desktop with Flatpak | [Install the Flatpak bundle](docs/installation.md#flatpak) |
+| A portable app or another distribution | [AppImage](docs/installation.md#appimage) · [Prebuilt archive](docs/installation.md#prebuilt-release-archive) |
+| A local checkout or want to build it yourself | [Build from source](docs/installation.md#build-from-source) |
+
+[Download the latest release](https://github.com/NasirA1991/gsp370-tray/releases/latest) · [Dongle permissions](docs/installation.md#dongle-permissions) · [Uninstall](docs/installation.md#uninstall)
+
+The AppImage, Flatpak and guided archive installer are produced by the release
+workflow. The published v2.2.2 release predates them; until the next tagged
+release, use the AUR package or build from source.
+
+The AUR package installs the tray app, udev rule, desktop entry and optional
+Plasma widget. Replug the dongle once if the tray reports a permission error
+after installing.
+
+## Getting started
+
+1. **Connect** the dongle and turn on the headset. Start `gsp370-tray` from your
+   application menu or a terminal. Open **Start at login** in the tray menu if
+   you want it to start with your desktop.
+2. **Fix permissions if asked.** If the tray shows **Fix device permissions…**,
+   click it, then replug the dongle. Detailed steps are in
+   [Dongle permissions](docs/installation.md#dongle-permissions).
+3. **Open the tray icon.** The menu shows battery status, sidetone steps,
+   refresh, low-battery alerts, start-at-login, **Tray icon** and quit.
+4. **Optional:** add the **GSP 370 Battery** widget from the KDE Plasma panel's
+   edit mode. It follows the **Tray icon** settings: choose **Headphone dial**
+   there to show the dial beside the percentage. The widget is not included in
+   the AppImage or Flatpak bundle.
 
 ```bash
-paru -S gsp370-tray
-# or
-yay -S gsp370-tray
-```
-
-The package installs the tray app, udev rule, desktop entry and Plasma widget.
-Replug the dongle once if the tray reports a permission error after install.
-
-See [Installation](docs/installation.md) for package contents, updates and
-uninstallation.
-
-### Prebuilt release
-
-Download the latest archive and `SHA256SUMS` from
-[GitHub Releases](https://github.com/NasirA1991/gsp370-tray/releases), verify
-the archive, unpack it, and run the included installer:
-
-```bash
-VERSION=2.2.2  # replace with the latest release
-curl -fLO "https://github.com/NasirA1991/gsp370-tray/releases/download/v$VERSION/gsp370-tray-$VERSION-x86_64.tar.gz"
-curl -fLO "https://github.com/NasirA1991/gsp370-tray/releases/download/v$VERSION/SHA256SUMS"
-sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf "gsp370-tray-$VERSION-x86_64.tar.gz"
-cd "gsp370-tray-$VERSION"
-./install.sh
-```
-
-The archive contains the binary, installer, desktop file, icon, udev rule,
-Plasma widget, documentation and licences. The prebuilt binary is for x86_64
-Linux. The installer asks for sudo only for system files and writes an install
-manifest.
-
-> The published v2.2.2 archive predates this installer; use the manual
-> `INSTALL.txt` in that archive. Archives built from this revision include
-> `install.sh` and `uninstall.sh`.
-
-### Build from source
-
-Requirements: Rust 1.89 or newer and a C linker. `make` and Python 3 are only
-needed for the optional helper targets and pseudo-terminal tests.
-
-```bash
-git clone https://github.com/NasirA1991/gsp370-tray.git
-cd gsp370-tray
-./scripts/install.sh
-```
-
-`scripts/install.sh` builds with Cargo as your user, then asks for sudo to
-install under `/usr/local`. It also installs the desktop files, Plasma widget
-and udev rule. Use `PREFIX=/usr ./scripts/install.sh` to install somewhere
-else. The normal installer should not be started with `sudo`;
-`sudo ./scripts/install.sh --system` is only for installing a binary you have
-already built. With a custom `PREFIX`, the installer puts the udev rule under
-`$PREFIX/lib/udev/rules.d`, which udev does not read; use the tray's
-**Fix device permissions…** action or install the rule under `/etc/udev/rules.d`
-manually.
-
-### Uninstall
-
-- AUR: `paru -Rns gsp370-tray` (or `sudo pacman -Rns gsp370-tray`).
-- Prebuilt archive or source install: `./uninstall.sh` (or
-  `./scripts/uninstall.sh` from a checkout), run as your normal user. It uses
-  the install manifest, removes the autostart entry, and keeps your config.
-
-For the full source-build, manual-install and uninstall details, see
-[Installation](docs/installation.md).
-
-## Usage
-
-Start the tray:
-
-```bash
-gsp370-tray
-```
-
-Click the tray icon for the menu. It shows the current state, sidetone options
-in 10 % steps, refresh, low-battery alerts, start-at-login and quit. Settings
-are stored in `$XDG_CONFIG_HOME/gsp370-tray/config` (normally
-`~/.config/gsp370-tray/config`).
-
-Command-line examples:
-
-```bash
-gsp370-tray --battery          # print the percentage
-gsp370-tray --probe            # show device, link state and battery
+gsp370-tray --battery          # print the battery percentage
 gsp370-tray --status           # cached status, with a probe fallback
 gsp370-tray --set-sidetone 30  # 0 = off, 100 = maximum
-gsp370-tray --device /dev/serial/by-id/usb-... --battery
 ```
 
-For scripts, prefer `--status`: it reads the tray's short-lived status cache
-and only opens the serial port when the cache is missing or stale. See the
-[CLI and configuration reference](docs/usage.md#command-line-interface) for
-output fields and exit codes.
+## Tray icons
 
-Sidetone has no hardware read-back: the headset cannot report its actual
-level. The tray menu therefore shows only the last value selected from that
-menu. `gsp370-tray --set-sidetone 30` changes the headset, but it does **not**
-update the menu's saved value. Resetting the headset or changing sidetone from
-another host can make the displayed value stale. Sidetone is audible only
-while the microphone is in use.
+Pick **Tray icon** in the menu. The submenu has a style group and, directly
+below it, the colour palettes available for that style.
 
-### KDE Plasma widget
+- **Headphone dial** — a headphone glyph inside a battery progress ring. In
+  **Colour (follows battery)** mode the ring is green normally, amber at
+  21–40 %, orange at 11–20 % and red at 10 % or less. At larger sizes the
+  percentage is also drawn below the glyph.
+- **Digits** — the compact percentage icon. At 16–24 px the digits fill the
+  icon; at 32 px and larger they sit inside a battery ring.
 
-The package includes an optional Plasma 6 widget. Right-click the panel, choose
-**Enter Edit Mode** → **Add Widgets**, and add **GSP 370 Battery**. It refreshes
-once a minute, hides while the headset is off, and shows `!` when it cannot
-reach the dongle.
+**Digits** has no colour accent, so its menu offers only **Light monochrome
+(dark panels)** and **Dark monochrome (light panels)**. Choosing it converts an
+existing colour palette to the monochrome mode that matches your panel.
+Choosing **Headphone dial** from **Digits** selects **Colour (follows
+battery)** automatically, ready for the next time you open the menu. The tray
+host closes the menu after any selection, so reopen it to switch palettes.
 
-See [Usage](docs/usage.md#kde-plasma-widget) for details.
+The style and colour choices are saved as `icon_style` and `icon_color` in the
+config file, and the optional Plasma widget follows the same settings.
 
-## How it works
+## Screenshots
 
-The tray runs as a single process: a StatusNotifierItem endpoint and one serial
-worker that talks to the dongle. It does not need a separate daemon, a network
-service, an audio server, Qt or GTK, or a custom kernel module; it uses the
-standard CDC-ACM driver.
+<p align="center">
+  <img src="docs/screenshots/tray-menu.png" width="380" alt="Tray menu showing battery, sidetone, low-battery alerts, start at login and the Tray icon submenu">
+  <br><sub>Battery, sidetone, alerts and the <strong>Tray icon</strong> submenu.</sub>
+</p>
 
-The optional Plasma widget calls `gsp370-tray --status`, which reads a
-short-lived runtime cache written by the tray instead of opening the serial
-port concurrently. See [Architecture](docs/architecture.md) for the modules
-and polling details.
+<p align="center">
+  <img src="docs/screenshots/plasma-widget.png" width="600" alt="KDE Plasma panel showing the optional 88% battery widget with a headphone dial next to the clock">
+  <br><sub>Optional KDE Plasma 6 panel widget — headphone dial and percentage, following the tray icon settings.</sub>
+</p>
+
+## Common questions
+
+**The tray icon is missing.** Check your tray host first: KDE Plasma 6 works
+out of the box; GNOME needs the AppIndicator and KStatusNotifierItem Support
+extension. Look in the system tray's overflow menu and follow
+[No tray icon](docs/troubleshooting.md#no-tray-icon) if it is still hidden.
+
+**The app cannot open the device.** Install the udev rule and replug the
+dongle, or use **Fix device permissions…** in the tray menu. Do not run the
+tray as root. See [Permission denied](docs/troubleshooting.md#permission-denied).
+
+**Why does the sidetone value look wrong?** The headset cannot report its
+actual sidetone level. The menu shows the last value selected there, while
+`--set-sidetone` changes the headset without updating that saved value.
+Sidetone is audible only while the microphone is in use; see
+[Sidetone does not work](docs/troubleshooting.md#sidetone-does-not-work).
+
+**Does it work with other Sennheiser or EPOS headsets?** No. Only the GSP 370
+dongle (`1395:009a`) is supported; other models have not been tested.
+
+**Does it replace the EPOS Gaming Suite?** No. GSP 370 Tray covers battery and
+sidetone only. Equalizer, surround, microphone processing and firmware updates
+are outside its scope.
+
+**Where are settings stored?** In
+`~/.config/gsp370-tray/config` (or `$XDG_CONFIG_HOME/gsp370-tray/config`). A
+Flatpak install uses
+`~/.var/app/io.github.NasirA1991.Gsp370Tray/config/gsp370-tray/config`.
 
 ## Limitations
 
-- Only the GSP 370 with USB ID `1395:009a` is supported. Other Sennheiser/EPOS
-  models have not been tested and are not claimed to work.
-- The tray uses StatusNotifierItem. Desktops without an SNI host will not show
-  the icon.
+- Linux only, with a StatusNotifierItem tray host. KDE Plasma 6 is tested;
+  other compliant hosts may work.
+- Only the GSP 370 with USB ID `1395:009a` is supported.
+- Sidetone cannot be read back from the headset. Charging state, firmware
+  version, equalizer, surround and microphone processing are not exposed.
 - Hiding the icon while the headset is off depends on KDE's **Only show when
-  relevant** system-tray setting. Other tray hosts may keep the icon visible.
-- Sidetone cannot be read back from the headset. The tray stores only the value
-  saved from its menu and cannot verify the headset's actual level.
-- The app does not expose charging state, firmware version, equalizer,
-  surround processing, microphone processing or firmware updates.
-- The Windows suite's equalizer is host-side audio processing, not a GSP 370
-  setting; this app does not replace the full Windows audio suite.
-- The prebuilt release archive is x86_64 only. The AUR package declares both
-  x86_64 and aarch64, but only x86_64 release artifacts are built; source builds
-  are not tied to x86_64.
-
-## Troubleshooting
-
-Start with the non-interactive checks:
-
-```bash
-lsusb -d 1395:009a
-ls -l /dev/ttyACM*
-gsp370-tray --probe
-gsp370-tray --status
-```
-
-`--probe` reports the serial device, link state and battery. `--status`
-distinguishes `off` (dongle working, headset not reachable) from `no-dongle`,
-`permission`, `error` and `unknown`.
-
-If `--status` reports `permission`, use **Fix device permissions…** in the tray
-menu or install the udev rule and replug the dongle. The AUR/source commands,
-the detected `uucp`/`dialout` fallback and full diagnostic steps are in
-[Troubleshooting](docs/troubleshooting.md#permission-denied) and
-[Installation](docs/installation.md#dongle-permissions). Do not run the tray
-itself as root.
-
-If the dongle works but ModemManager keeps probing it, check that the udev rule
-is installed and that it is loaded before `77-mm-usb-device-blacklist.rules`.
-The supplied rule sets `ID_MM_DEVICE_IGNORE` and is named `70-gsp370.rules`.
-
-If the tray icon is missing, confirm that a StatusNotifierItem host is running
-and look in the system tray's overflow menu. A desktop without SNI support
-cannot display the icon.
+  relevant** system-tray setting; other hosts may keep it visible.
+- AppImage, Flatpak and prebuilt archive builds are x86_64 only. AppImage and
+  Flatpak do not include the Plasma widget, and the Flatpak is distributed via
+  GitHub Releases rather than Flathub.
 
 ## Documentation
 
-| Document | Contents |
-|---|---|
-| [Installation](docs/installation.md) | AUR, release archive, source build, manual paths, permissions, uninstall |
-| [Usage and CLI](docs/usage.md) | Tray menu, CLI reference, configuration, environment variables, Plasma widget |
-| [Troubleshooting](docs/troubleshooting.md) | Permission, dongle, tray, widget, sidetone and notification problems |
-| [Architecture](docs/architecture.md) | Process model, modules, status cache and test strategy |
-| [Protocol notes](docs/protocol.md) | Reverse-engineered serial framing, commands and evidence |
-| [Contributing](CONTRIBUTING.md) | Development setup, tests, pull requests and releases |
-| [Security](SECURITY.md) | Supported versions and private vulnerability reporting |
-| [Changelog](CHANGELOG.md) | Release history |
+[All guides](docs/README.md) · [Installation](docs/installation.md) · [Usage and CLI](docs/usage.md) · [Troubleshooting](docs/troubleshooting.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+
+[Contributing](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Protocol notes](docs/protocol.md)
 
 ## Contributing and support
 
@@ -283,12 +187,8 @@ output of `gsp370-tray --probe` and your installation method when reporting a
 device problem. Before opening a pull request, see
 [Contributing](CONTRIBUTING.md).
 
-## License
-
-The application is licensed under the MIT License. The embedded Noto Sans
-Medium digit subset is licensed under the SIL Open Font License 1.1; see
-[`rust/assets/NotoSans-OFL.txt`](https://github.com/NasirA1991/gsp370-tray/blob/main/rust/assets/NotoSans-OFL.txt).
-Packaged installs place it under `/usr/share/licenses/gsp370-tray/`; source
-installs use `<prefix>/share/licenses/gsp370-tray/`.
-
-GSP 370 Tray is not affiliated with or endorsed by EPOS, Sennheiser or Demant.
+GSP 370 Tray is an independent community project distributed under the
+[MIT licence](LICENSE). The embedded Noto Sans Medium digit subset is under the
+[SIL Open Font License 1.1](rust/assets/NotoSans-OFL.txt). It is not affiliated
+with or endorsed by EPOS, Sennheiser or Demant. Development includes AI
+assistance.

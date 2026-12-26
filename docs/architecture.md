@@ -14,8 +14,9 @@ no network service and no public library API.
 | `rust/src/status.rs` | Runtime state directory, status cache, atomic writes and single-instance lock path |
 | `rust/src/icon.rs` | Tray pixmaps, theme-aware text colour and small-size bitmap faces |
 | `tests/e2e_pty.py` | Pseudo-terminal integration test with a fake dongle |
-| `packaging/` | udev rule, desktop entry, icon, AUR template and Plasma widget |
-| `.github/workflows/` | CI and tagged-release automation |
+| `packaging/` | udev rule, desktop entries, icon, AppStream metadata, AUR template, Plasma widget, AppImage and Flatpak manifests |
+| `scripts/generate-cargo-sources.py` | Generates the Flatpak offline Cargo source manifest from `rust/Cargo.lock` |
+| `.github/workflows/` | CI and tagged-release automation, including post-release verification |
 
 ## Runtime model
 
@@ -63,6 +64,9 @@ The tray menu communicates with the serial worker through a
 - `SetSidetone(percent)` opens the device, applies the level and saves the
   new value only after success;
 - `SetAlerts(enabled)` updates the config and the menu.
+- `SetIconStyle(style)` updates the config and redraws the tray icon.
+  Switching to `digits` also converts `icon_color=color` to a monochrome mode;
+  switching from `digits` to `headset` selects `icon_color=color`.
 
 The worker sleeps until the next poll or a command. Poll intervals depend on
 the last state:
@@ -136,47 +140,79 @@ explicit device may differ from the cached one.
 ## Icons and theme
 
 `icon.rs` generates several pixmap sizes (`16`, `22`, `24`, `32`, `48`, `64`,
-`128`) for every state. Small sizes use bitmap faces that stay legible in a
-22 px panel slot; larger sizes use the embedded Noto Sans Medium subset. The
-icon is transparent and the text colour is selected from:
+`128`) for every state, two styles and three colour modes. **Digits** uses
+bitmap faces at small sizes so the percentage stays legible in a 22 px panel
+slot, and puts larger digits inside a battery ring. **Headphone dial** draws a
+headphone glyph inside a thin grey battery ring and adds the percentage below
+the glyph at 48 px and larger; at smaller sizes the ring and glyph are used
+and the tooltip carries the percentage. Larger text uses the embedded Noto
+Sans Medium subset, which carries the digits and the percent sign. The icon
+is transparent. In the **Colour** mode the text colour is selected from:
 
 1. `GSP370_TEXT_COLOR` (`R,G,B`), if set;
 2. the Freedesktop `org.freedesktop.appearance.color-scheme` portal setting;
 3. KDE's `[Colors:Window]` background brightness;
 4. the `GTK_THEME` name.
 
-Disconnected, permission and error states use distinct accents and a compact
-glyph; the headset-off state uses a passive StatusNotifierItem status so tray
-hosts that hide irrelevant items can hide it. The Plasma widget provides a
-text alternative for users who prefer a larger, native panel label.
+The ring and headphone glyph use the state accent: green for a normal charge,
+amber at 21–40 %, orange at 11–20 %, red at 10 % or less, and muted grey when
+off or disconnected. Disconnected, permission and error states also use their
+own accents; the headset-off state uses a passive StatusNotifierItem status so
+tray hosts that hide irrelevant items can hide it. The **Light monochrome**
+and **Dark monochrome** modes ignore the themed text colour and state accents
+and use white (`#ffffff`) or near-black (`#1a1a1a`) ink; battery progress is
+shown by the opacity of the ring. The Plasma widget provides a text
+alternative for users who prefer a larger, native panel label and follows the
+same style and colour settings: with **Headphone dial** selected it draws a
+small dial beside the percentage.
 
 ## Configuration and desktop integration
 
-The config is a two-key `key=value` file:
+The config is a four-key `key=value` file:
 
 ```text
 ~/.config/gsp370-tray/config
 ```
 
 `sidetone` is the last value saved by the tray menu; `alerts` controls
-low-battery notifications. The parser is deliberately small and the file is
-rewritten atomically. The start-at-login menu item writes or removes an XDG
-autostart entry whose `Exec=` is the current executable path. The source and
-prebuilt uninstallers remove that autostart entry but keep the config.
+low-battery notifications; `icon_style` selects `digits` (default) or
+`headset`; `icon_color` selects `color` (default), `light` or `dark`. Since
+**Digits** has no accent colour, `color` is normalized to the `light` or
+`dark` mode that matches the panel; the menu omits the **Colour** choice for
+that style. Switching from `digits` to `headset` selects `color` so the
+headphone dial's colour palette is ready immediately. The parser is
+deliberately small and the file is rewritten
+atomically.
 
-Low-battery notifications invoke `notify-send`; failure to start it is
-non-fatal. Notifications are evaluated in the serial worker only when the
-battery is readable, and each threshold is latched until the battery recovers.
+The start-at-login menu item writes or removes an XDG autostart entry. For a
+normal install its `Exec=` is the current executable path; for an AppImage it
+is the real AppImage file (`$APPIMAGE`), and for a Flatpak it is
+`flatpak run io.github.NasirA1991.Gsp370Tray`. A Flatpak writes the file to the
+host config directory (`$HOST_XDG_CONFIG_HOME`, or `~/.config`), not its
+sandboxed config directory. The source and prebuilt uninstallers remove that
+autostart entry but keep the config.
+
+Low-battery notifications first call `org.freedesktop.Notifications` on the
+session D-Bus and fall back to `notify-send`; failure of both is non-fatal.
+Notifications are evaluated in the serial worker only when the battery is
+readable, and each threshold is latched until the battery recovers.
 
 ## Packaging and release flow
 
-The project has three installation paths:
+The project has five installation paths:
 
 - **AUR**: `packaging/aur/PKGBUILD.in` is rendered by the release workflow with
   the new version and source checksum, then committed to the AUR repository.
 - **Prebuilt archive**: the release workflow builds a binary bundle containing
   `install.sh`, `uninstall.sh`, `INSTALL.txt`, the desktop files, udev rule,
   widget, docs and licences.
+- **AppImage**: `packaging/appimage/build.sh` wraps the release binary,
+  reverse-DNS desktop entry, icon, AppStream metadata, udev rule and docs in a
+  single x86_64 file using pinned appimagetool and runtime downloads.
+- **Flatpak**: `packaging/flatpak/io.github.NasirA1991.Gsp370Tray.yml` builds
+  against `org.freedesktop.Platform//25.08` with the Rust SDK extension and
+  vendored crates from `packaging/flatpak/cargo-sources.json`. The sandbox
+  cannot install the host udev rule, so the tray shows the host-side command.
 - **Source**: `scripts/install.sh` builds as the user and re-runs itself under
   sudo to install into `/usr/local`; it writes
   `share/gsp370-tray/install-manifest.txt` for the uninstaller.
@@ -190,12 +226,16 @@ under `share/plasma/plasmoids/` and is optional.
 The release workflow is tag-driven:
 
 ```text
-v* tag -> test/build -> source + binary archives -> Arch package
-       -> GitHub release -> AUR commit
+v* tag -> source tests + source/binary archives
+       -> AppImage ─┐
+       -> Flatpak ──┼-> GitHub release + SHA256SUMS -> AUR commit
+       -> Arch ─────┘                    │
+                                         └-> post-release verification
 ```
 
 CI runs formatting, clippy, unit tests, the PTY suite, the MSRV check, an
-aarch64 compile check and `cargo audit`. See
+aarch64 compile check, `cargo audit`, AppImage build/smoke checks and Flatpak
+build/smoke checks. See
 [`.github/workflows/ci.yml`](https://github.com/NasirA1991/gsp370-tray/blob/main/.github/workflows/ci.yml)
 for the exact matrix.
 

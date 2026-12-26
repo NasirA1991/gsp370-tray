@@ -1,0 +1,44 @@
+app-id: io.github.NasirA1991.Gsp370Tray
+runtime: org.freedesktop.Platform
+runtime-version: "25.08"
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: gsp370-tray
+separate-locales: false
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=all
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Notifications
+  - --filesystem=xdg-config/autostart:create
+modules:
+  - name: gsp370-tray
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/gsp370-tray/cargo
+        RUSTFLAGS: --remap-path-prefix=/run/build/gsp370-tray=/build/gsp370-tray
+    build-commands:
+      - cargo build --release --locked --offline --manifest-path rust/Cargo.toml
+      - install -Dm755 rust/target/release/gsp370-tray /app/bin/gsp370-tray
+      - install -Dm644 packaging/io.github.NasirA1991.Gsp370Tray.desktop /app/share/applications/io.github.NasirA1991.Gsp370Tray.desktop
+      - install -Dm644 packaging/gsp370-tray.svg /app/share/icons/hicolor/scalable/apps/io.github.NasirA1991.Gsp370Tray.svg
+      - install -Dm644 packaging/io.github.NasirA1991.Gsp370Tray.metainfo.xml /app/share/metainfo/io.github.NasirA1991.Gsp370Tray.metainfo.xml
+      - install -Dm644 packaging/70-gsp370.rules /app/share/gsp370-tray/70-gsp370.rules
+      - install -Dm644 LICENSE /app/share/doc/gsp370-tray/LICENSE
+      - install -Dm644 README.md /app/share/doc/gsp370-tray/README.md
+    sources:
+      - type: dir
+        path: ../..
+        skip-errors: true
+        skip:
+          - .git
+          - rust/target
+          - dist
+          - flatpak-build
+          - flatpak-repo
+      - cargo-sources.json

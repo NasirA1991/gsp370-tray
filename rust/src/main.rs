@@ -3,7 +3,7 @@ mod protocol;
 mod serial;
 mod status;
 
-use icon::TrayState;
+use icon::{IconColorMode, IconStyle, TrayState};
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{CheckmarkItem, MenuItem, RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{Category, Status, ToolTip};
@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const APP_ID: &str = "gsp370-tray";
+const FLATPAK_APP_ID: &str = "io.github.NasirA1991.Gsp370Tray";
 const RULE_FILE_NAME: &str = "70-gsp370.rules";
 const RULE_TEXT: &str = include_str!("../../packaging/70-gsp370.rules");
 const RULE_PATHS: [&str; 3] = [
@@ -40,6 +41,8 @@ See docs/installation.md#dongle-permissions for details.";
 struct Config {
     sidetone: u8,
     alerts: bool,
+    icon_style: IconStyle,
+    icon_color: IconColorMode,
 }
 
 impl Default for Config {
@@ -47,6 +50,8 @@ impl Default for Config {
         Self {
             sidetone: 50,
             alerts: true,
+            icon_style: IconStyle::Digits,
+            icon_color: IconColorMode::Colour,
         }
     }
 }
@@ -79,6 +84,16 @@ fn parse_config(text: &str) -> Config {
             "alerts" => {
                 config.alerts = !matches!(value.trim(), "0" | "false" | "no");
             }
+            "icon_style" => {
+                if let Some(style) = IconStyle::parse(value) {
+                    config.icon_style = style;
+                }
+            }
+            "icon_color" => {
+                if let Some(mode) = IconColorMode::parse(value) {
+                    config.icon_color = mode;
+                }
+            }
             _ => {}
         }
     }
@@ -86,9 +101,15 @@ fn parse_config(text: &str) -> Config {
 }
 
 fn load_config() -> Config {
-    fs::read_to_string(config_path())
+    let mut config = fs::read_to_string(config_path())
         .map(|text| parse_config(&text))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    config.icon_color = icon_color_for_style(
+        config.icon_style,
+        config.icon_color,
+        icon::theme_text_color(),
+    );
+    config
 }
 
 fn save_config(config: &Config) {
@@ -97,17 +118,47 @@ fn save_config(config: &Config) {
         let _ = fs::create_dir_all(parent);
     }
     let body = format!(
-        "# gsp370-tray config v1\nsidetone={}\nalerts={}\n",
+        "# gsp370-tray config v1\nsidetone={}\nalerts={}\nicon_style={}\nicon_color={}\n",
         config.sidetone,
-        if config.alerts { 1 } else { 0 }
+        if config.alerts { 1 } else { 0 },
+        config.icon_style.as_str(),
+        config.icon_color.as_str()
     );
     if let Err(error) = status::atomic_write(&path, body.as_bytes()) {
         eprintln!("gsp370-tray: cannot save {}: {error}", path.display());
     }
 }
 
+fn autostart_config_home(
+    flatpak: bool,
+    config_home: PathBuf,
+    host_xdg: Option<PathBuf>,
+    home: PathBuf,
+) -> PathBuf {
+    if !flatpak {
+        return config_home;
+    }
+    // Inside Flatpak, XDG_CONFIG_HOME points into ~/.var/app/<id>/config.
+    // When the host sets XDG_CONFIG_HOME it is exported with a HOST_ prefix.
+    // Otherwise the host uses ~/.config, and HOME is still the host home.
+    // The autostart file has to live in the host directory or the desktop
+    // session ignores it.
+    host_xdg.unwrap_or_else(|| home.join(".config"))
+}
+
 fn autostart_path() -> PathBuf {
-    config_home().join("autostart").join("gsp370-tray.desktop")
+    let from_env = |name: &str| {
+        env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    let base = autostart_config_home(
+        in_flatpak(),
+        config_home(),
+        from_env("HOST_XDG_CONFIG_HOME"),
+        PathBuf::from(env::var("HOME").unwrap_or_else(|_| ".".into())),
+    );
+    base.join("autostart").join("gsp370-tray.desktop")
 }
 
 fn autostart_enabled() -> bool {
@@ -122,12 +173,67 @@ fn desktop_quote(path: &Path) -> String {
     format!("\"{text}\"")
 }
 
+fn in_flatpak() -> bool {
+    env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").is_file()
+}
+
+fn flatpak_id() -> String {
+    env::var("FLATPAK_ID")
+        .ok()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| FLATPAK_APP_ID.to_owned())
+}
+
+/// Build the `Exec=` value for the autostart entry.
+///
+/// AppImage sets `APPIMAGE` to the real file, while `current_exe()` points
+/// into the temporary mount. Flatpak needs `flatpak run` because the host
+/// cannot execute `/app/bin/gsp370-tray` directly.
+fn autostart_exec_command(
+    flatpak: Option<&str>,
+    appimage: Option<&Path>,
+    appdir: Option<&Path>,
+    exe: &Path,
+) -> String {
+    if let Some(id) = flatpak {
+        return format!("flatpak run {id}");
+    }
+    if let Some(image) = appimage {
+        return desktop_quote(image);
+    }
+    if let Some(dir) = appdir {
+        return desktop_quote(&dir.join("AppRun"));
+    }
+    desktop_quote(exe)
+}
+
+fn autostart_exec() -> std::io::Result<String> {
+    let flatpak = in_flatpak().then(flatpak_id);
+    let appimage = env::var_os("APPIMAGE")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let appdir = env::var_os("APPDIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let exe = if flatpak.is_some() || appimage.is_some() || appdir.is_some() {
+        PathBuf::new()
+    } else {
+        env::current_exe()?
+    };
+    Ok(autostart_exec_command(
+        flatpak.as_deref(),
+        appimage.as_deref(),
+        appdir.as_deref(),
+        &exe,
+    ))
+}
+
 fn write_autostart() -> std::io::Result<()> {
     let path = autostart_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let exec = env::current_exe()?;
+    let exec = autostart_exec()?;
     let body = format!(
         "[Desktop Entry]\n\
          Type=Application\n\
@@ -139,7 +245,7 @@ fn write_autostart() -> std::io::Result<()> {
          Terminal=false\n\
          Categories=Utility;\n\
          X-GNOME-Autostart-enabled=true\n",
-        desktop_quote(&exec)
+        exec
     );
     status::atomic_write(&path, body.as_bytes())
 }
@@ -152,7 +258,43 @@ fn remove_autostart() -> std::io::Result<()> {
     }
 }
 
+fn notify_dbus(title: &str, body: &str) -> bool {
+    use std::collections::HashMap;
+    use zbus::zvariant::Value;
+
+    let Ok(connection) = zbus::blocking::Connection::session() else {
+        return false;
+    };
+    let Ok(proxy) = zbus::blocking::Proxy::new(
+        &connection,
+        "org.freedesktop.Notifications",
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications",
+    ) else {
+        return false;
+    };
+    let actions: Vec<&str> = Vec::new();
+    let hints: HashMap<&str, Value<'_>> = HashMap::new();
+    let call: Result<u32, _> = proxy.call(
+        "Notify",
+        &(
+            "GSP 370 Tray",
+            0u32,
+            "gsp370-tray",
+            title,
+            body,
+            actions,
+            hints,
+            -1i32,
+        ),
+    );
+    call.is_ok()
+}
+
 fn notify(title: &str, body: &str) {
+    if notify_dbus(title, body) {
+        return;
+    }
     let _ = ProcessCommand::new("notify-send")
         .args([
             "-a",
@@ -165,6 +307,21 @@ fn notify(title: &str, body: &str) {
             body,
         ])
         .status();
+}
+
+fn permission_help(in_flatpak: bool) -> String {
+    if in_flatpak {
+        return format!(
+            "Flatpak cannot install udev rules from inside its sandbox.\n\n\
+On the host, copy the bundled rule and reload udev:\n\n\
+flatpak run --command=cat {FLATPAK_APP_ID} /app/share/gsp370-tray/{RULE_FILE_NAME} \\\n\
+  | sudo tee /etc/udev/rules.d/{RULE_FILE_NAME} >/dev/null\n\
+sudo udevadm control --reload-rules\n\
+sudo udevadm trigger --subsystem-match=tty\n\n\
+Then replug the dongle. See docs/installation.md#flatpak for details."
+        );
+    }
+    PERMISSION_HELP.to_owned()
 }
 
 fn rule_installed_in(paths: &[&str]) -> bool {
@@ -229,8 +386,13 @@ fn write_temp_rule() -> std::io::Result<PathBuf> {
 }
 
 fn fix_device_permissions() {
+    let help = permission_help(in_flatpak());
+    if in_flatpak() {
+        notify("GSP 370 permissions", &help);
+        return;
+    }
     if !command_on_path("pkexec") {
-        notify("GSP 370 permissions", PERMISSION_HELP);
+        notify("GSP 370 permissions", &help);
         return;
     }
 
@@ -239,7 +401,7 @@ fn fix_device_permissions() {
         Err(error) => {
             notify(
                 "GSP 370 permissions",
-                &format!("Could not prepare the udev rule: {error}\n\n{PERMISSION_HELP}"),
+                &format!("Could not prepare the udev rule: {error}\n\n{help}"),
             );
             return;
         }
@@ -273,7 +435,7 @@ fn fix_device_permissions() {
         _ => {
             notify(
                 "GSP 370 permissions",
-                &format!("Permission prompt cancelled or failed.\n\n{PERMISSION_HELP}"),
+                &format!("Permission prompt cancelled or failed.\n\n{help}"),
             );
         }
     }
@@ -284,6 +446,8 @@ enum Command {
     Refresh,
     SetSidetone(u8),
     SetAlerts(bool),
+    SetIconStyle(IconStyle),
+    SetIconColor(IconColorMode),
 }
 
 struct AppTray {
@@ -294,6 +458,8 @@ struct AppTray {
     sidetone: u8,
     alerts: bool,
     autostart: bool,
+    icon_style: IconStyle,
+    icon_color: IconColorMode,
     text_color: [u8; 3],
     tx: Sender<Command>,
 }
@@ -308,6 +474,8 @@ impl AppTray {
             sidetone: config.sidetone,
             alerts: config.alerts,
             autostart: autostart_enabled(),
+            icon_style: config.icon_style,
+            icon_color: config.icon_color,
             text_color: icon::theme_text_color(),
             tx,
         }
@@ -401,7 +569,13 @@ impl ksni::Tray for AppTray {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        icon::icons(self.state, self.battery, self.text_color)
+        icon::icons(
+            self.state,
+            self.battery,
+            self.text_color,
+            self.icon_style,
+            self.icon_color,
+        )
     }
 
     fn tool_tip(&self) -> ToolTip {
@@ -414,7 +588,7 @@ impl ksni::Tray for AppTray {
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let connected = self.state == TrayState::Connected;
-        let mut items: Vec<MenuItem<Self>> = Vec::with_capacity(10);
+        let mut items: Vec<MenuItem<Self>> = Vec::with_capacity(12);
 
         items.push(
             StandardItem {
@@ -532,6 +706,70 @@ impl ksni::Tray for AppTray {
             }
             .into(),
         );
+
+        let style_options = [IconStyle::Digits, IconStyle::Headset]
+            .into_iter()
+            .map(|style| RadioItem {
+                label: match style {
+                    IconStyle::Digits => "Digits".into(),
+                    IconStyle::Headset => "Headphone dial".into(),
+                },
+                ..Default::default()
+            })
+            .collect();
+        let color_modes = icon_color_modes(self.icon_style);
+        let effective_color =
+            icon_color_for_style(self.icon_style, self.icon_color, self.text_color);
+        let color_options = color_modes
+            .iter()
+            .copied()
+            .map(|mode| RadioItem {
+                label: icon_color_option_label(mode).into(),
+                ..Default::default()
+            })
+            .collect();
+        items.push(
+            SubMenu {
+                label: "Tray icon".into(),
+                submenu: vec![
+                    RadioGroup {
+                        selected: match self.icon_style {
+                            IconStyle::Digits => 0,
+                            IconStyle::Headset => 1,
+                        },
+                        select: Box::new(|this: &mut Self, index: usize| {
+                            let style = if index == 0 {
+                                IconStyle::Digits
+                            } else {
+                                IconStyle::Headset
+                            };
+                            this.icon_style = style;
+                            let _ = this.tx.send(Command::SetIconStyle(style));
+                        }),
+                        options: style_options,
+                    }
+                    .into(),
+                    MenuItem::Separator,
+                    RadioGroup {
+                        selected: color_modes
+                            .iter()
+                            .position(|&mode| mode == effective_color)
+                            .unwrap_or(0),
+                        select: Box::new(|this: &mut Self, index: usize| {
+                            let Some(&mode) = icon_color_modes(this.icon_style).get(index) else {
+                                return;
+                            };
+                            this.icon_color = mode;
+                            let _ = this.tx.send(Command::SetIconColor(mode));
+                        }),
+                        options: color_options,
+                    }
+                    .into(),
+                ],
+                ..Default::default()
+            }
+            .into(),
+        );
         items.push(MenuItem::Separator);
         items.push(
             StandardItem {
@@ -551,6 +789,59 @@ impl ksni::Tray for AppTray {
     fn secondary_activate(&mut self, _x: i32, _y: i32) {
         let _ = self.tx.send(Command::Refresh);
     }
+}
+
+fn icon_color_option_label(mode: IconColorMode) -> &'static str {
+    match mode {
+        IconColorMode::Colour => "Colour (follows battery)",
+        IconColorMode::Light => "Light monochrome (dark panels)",
+        IconColorMode::Dark => "Dark monochrome (light panels)",
+    }
+}
+
+fn icon_color_modes(style: IconStyle) -> &'static [IconColorMode] {
+    const DIGITS: [IconColorMode; 2] = [IconColorMode::Light, IconColorMode::Dark];
+    const HEADSET: [IconColorMode; 3] = [
+        IconColorMode::Colour,
+        IconColorMode::Light,
+        IconColorMode::Dark,
+    ];
+    match style {
+        IconStyle::Digits => &DIGITS,
+        IconStyle::Headset => &HEADSET,
+    }
+}
+
+fn icon_color_for_style(
+    style: IconStyle,
+    mode: IconColorMode,
+    text_color: [u8; 3],
+) -> IconColorMode {
+    if style == IconStyle::Headset || mode != IconColorMode::Colour {
+        return mode;
+    }
+    // Digits have no accent colour. Pair them with the monochrome ink that
+    // matches the panel (the theme text colour contrasts with the panel).
+    let brightness = 299u32 * u32::from(text_color[0])
+        + 587u32 * u32::from(text_color[1])
+        + 114u32 * u32::from(text_color[2]);
+    if brightness > 128_000 {
+        IconColorMode::Light
+    } else {
+        IconColorMode::Dark
+    }
+}
+
+fn icon_color_after_style_change(
+    previous: IconStyle,
+    next: IconStyle,
+    mode: IconColorMode,
+    text_color: [u8; 3],
+) -> IconColorMode {
+    if next == IconStyle::Headset && previous != IconStyle::Headset {
+        return IconColorMode::Colour;
+    }
+    icon_color_for_style(next, mode, text_color)
 }
 
 enum Probe {
@@ -736,6 +1027,26 @@ fn serial_loop(
                     config.alerts = enabled;
                     save_config(&config);
                     let _ = handle.update(|tray| tray.alerts = enabled);
+                }
+                Command::SetIconStyle(style) => {
+                    let color = icon_color_after_style_change(
+                        config.icon_style,
+                        style,
+                        config.icon_color,
+                        icon::theme_text_color(),
+                    );
+                    config.icon_style = style;
+                    config.icon_color = color;
+                    save_config(&config);
+                    let _ = handle.update(|tray| {
+                        tray.icon_style = style;
+                        tray.icon_color = color;
+                    });
+                }
+                Command::SetIconColor(mode) => {
+                    config.icon_color = mode;
+                    save_config(&config);
+                    let _ = handle.update(|tray| tray.icon_color = mode);
                 }
                 Command::SetSidetone(percent) => {
                     let result = Device::open(device_override.as_deref())
@@ -1067,7 +1378,11 @@ fn main() {
     let config = load_config();
     let (tx, rx) = mpsc::channel();
     let tray = AppTray::new(tx, &config);
-    let handle = match tray.spawn() {
+    // Inside Flatpak the host enforces its own D-Bus policy, so the dynamic
+    // `org.kde.StatusNotifierItem-<pid>-<id>` well-known name cannot be
+    // requested reliably. ksni explicitly supports registering with the
+    // watcher through the connection's unique name instead.
+    let handle = match tray.disable_dbus_name(in_flatpak()).spawn() {
         Ok(handle) => handle,
         Err(error) => {
             eprintln!("gsp370-tray: cannot start StatusNotifierItem: {error}");
@@ -1103,6 +1418,109 @@ mod tests {
     #[test]
     fn clamps_sidetone_config() {
         assert_eq!(parse_config("sidetone=250\n").sidetone, 100);
+    }
+
+    #[test]
+    fn parses_icon_style_and_keeps_default_for_unknown_values() {
+        assert_eq!(
+            parse_config("icon_style=headset\n").icon_style,
+            IconStyle::Headset
+        );
+        assert_eq!(
+            parse_config("icon_style=digits\n").icon_style,
+            IconStyle::Digits
+        );
+        assert_eq!(
+            parse_config("icon_style=not-a-style\n").icon_style,
+            Config::default().icon_style
+        );
+    }
+
+    #[test]
+    fn parses_icon_color_and_keeps_default_for_unknown_values() {
+        assert_eq!(
+            parse_config("icon_color=light\n").icon_color,
+            IconColorMode::Light
+        );
+        assert_eq!(
+            parse_config("icon_color=dark\n").icon_color,
+            IconColorMode::Dark
+        );
+        assert_eq!(
+            parse_config("icon_color=color\n").icon_color,
+            IconColorMode::Colour
+        );
+        assert_eq!(
+            parse_config("icon_color=not-a-mode\n").icon_color,
+            Config::default().icon_color
+        );
+    }
+
+    #[test]
+    fn autostart_exec_handles_flatpak_appimage_and_plain_installs() {
+        let exe = Path::new("/usr/local/bin/gsp370-tray");
+        assert_eq!(
+            autostart_exec_command(Some(FLATPAK_APP_ID), None, None, Path::new("")),
+            format!("flatpak run {FLATPAK_APP_ID}")
+        );
+        assert_eq!(
+            autostart_exec_command(
+                None,
+                Some(Path::new("/home/user/Apps/GSP 370.AppImage")),
+                None,
+                Path::new(""),
+            ),
+            "\"/home/user/Apps/GSP 370.AppImage\""
+        );
+        assert_eq!(
+            autostart_exec_command(
+                None,
+                None,
+                Some(Path::new("/tmp/.mount_gsp")),
+                Path::new(""),
+            ),
+            "\"/tmp/.mount_gsp/AppRun\""
+        );
+        assert_eq!(
+            autostart_exec_command(None, None, None, exe),
+            "\"/usr/local/bin/gsp370-tray\""
+        );
+    }
+
+    #[test]
+    fn flatpak_autostart_uses_the_host_config_directory() {
+        let sandbox = PathBuf::from("/home/user/.var/app/io.github.NasirA1991.Gsp370Tray/config");
+        let host = PathBuf::from("/home/user/.config");
+        assert_eq!(
+            autostart_config_home(
+                true,
+                sandbox.clone(),
+                Some(host.clone()),
+                PathBuf::from("/home/user"),
+            ),
+            host
+        );
+        assert_eq!(
+            autostart_config_home(true, sandbox.clone(), None, PathBuf::from("/home/user"),),
+            PathBuf::from("/home/user/.config")
+        );
+        assert_eq!(
+            autostart_config_home(
+                false,
+                sandbox.clone(),
+                Some(host.clone()),
+                PathBuf::from("/home/user"),
+            ),
+            sandbox
+        );
+    }
+
+    #[test]
+    fn flatpak_permission_help_uses_the_bundled_rule_path() {
+        let help = permission_help(true);
+        assert!(help.contains("cannot install udev rules"));
+        assert!(help.contains("/app/share/gsp370-tray/70-gsp370.rules"));
+        assert!(permission_help(false).contains("70-gsp370.rules"));
     }
 
     #[test]
@@ -1186,6 +1604,126 @@ mod tests {
         ] {
             assert!(!permission_item_visible(state), "{state:?}");
         }
+    }
+
+    #[test]
+    fn tray_icon_menu_groups_style_and_colour_choices() {
+        use ksni::Tray as _;
+        let color_labels = |config: Config| {
+            let (tx, _rx) = mpsc::channel();
+            let tray = AppTray::new(tx, &config);
+            let menu = tray.menu();
+            let tray_icon = menu
+                .iter()
+                .find_map(|item| match item {
+                    MenuItem::SubMenu(submenu) if submenu.label == "Tray icon" => Some(submenu),
+                    _ => None,
+                })
+                .expect("Tray icon submenu");
+            assert_eq!(tray_icon.submenu.len(), 3);
+
+            let style = match &tray_icon.submenu[0] {
+                MenuItem::RadioGroup(group) => group,
+                other => panic!("expected style radio group, got {other:?}"),
+            };
+            assert_eq!(
+                style
+                    .options
+                    .iter()
+                    .map(|item| item.label.as_str())
+                    .collect::<Vec<_>>(),
+                ["Digits", "Headphone dial"]
+            );
+            assert!(matches!(tray_icon.submenu[1], MenuItem::Separator));
+
+            let colour = match &tray_icon.submenu[2] {
+                MenuItem::RadioGroup(group) => group,
+                other => panic!("expected colour radio group, got {other:?}"),
+            };
+            assert!(colour.selected < colour.options.len());
+            assert!(
+                !menu.iter().any(|item| matches!(
+                    item,
+                    MenuItem::SubMenu(submenu)
+                        if submenu.label.starts_with("Icon style")
+                            || submenu.label.starts_with("Icon colour")
+                )),
+                "style and colour should live inside the Tray icon submenu"
+            );
+            colour
+                .options
+                .iter()
+                .map(|item| item.label.clone())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            color_labels(Config::default()),
+            [
+                "Light monochrome (dark panels)",
+                "Dark monochrome (light panels)",
+            ]
+        );
+        let headset = Config {
+            icon_style: IconStyle::Headset,
+            icon_color: IconColorMode::Colour,
+            ..Config::default()
+        };
+        assert_eq!(
+            color_labels(headset),
+            [
+                "Colour (follows battery)",
+                "Light monochrome (dark panels)",
+                "Dark monochrome (light panels)",
+            ]
+        );
+    }
+
+    #[test]
+    fn digits_never_keep_the_colour_mode() {
+        assert_eq!(
+            icon_color_for_style(IconStyle::Digits, IconColorMode::Colour, [245, 247, 250]),
+            IconColorMode::Light
+        );
+        assert_eq!(
+            icon_color_for_style(IconStyle::Digits, IconColorMode::Colour, [28, 30, 34]),
+            IconColorMode::Dark
+        );
+        assert_eq!(
+            icon_color_for_style(IconStyle::Digits, IconColorMode::Dark, [245, 247, 250]),
+            IconColorMode::Dark
+        );
+        assert_eq!(
+            icon_color_for_style(IconStyle::Headset, IconColorMode::Colour, [28, 30, 34]),
+            IconColorMode::Colour
+        );
+        assert_eq!(
+            icon_color_after_style_change(
+                IconStyle::Digits,
+                IconStyle::Headset,
+                IconColorMode::Light,
+                [245, 247, 250]
+            ),
+            IconColorMode::Colour
+        );
+        assert_eq!(
+            icon_color_after_style_change(
+                IconStyle::Headset,
+                IconStyle::Digits,
+                IconColorMode::Colour,
+                [28, 30, 34]
+            ),
+            IconColorMode::Dark
+        );
+        assert_eq!(
+            icon_color_after_style_change(
+                IconStyle::Headset,
+                IconStyle::Headset,
+                IconColorMode::Light,
+                [245, 247, 250]
+            ),
+            IconColorMode::Light
+        );
     }
 
     #[test]

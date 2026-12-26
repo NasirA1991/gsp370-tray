@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.NasirA1991.Gsp370Tray</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>GSP 370 Tray</name>
+  <summary>Battery and sidetone tray icon for the Sennheiser/EPOS GSP 370</summary>
+  <description>
+    <p>
+      A small StatusNotifierItem tray application for the Sennheiser/EPOS GSP 370
+      wireless headset. It reads the receiver directly over USB serial and shows the
+      battery level in the system tray.
+    </p>
+    <ul>
+      <li>Live battery percentage with low-battery notifications</li>
+      <li>Sidetone volume control from the tray menu</li>
+      <li>Compact digits or a headphone dial, in colour or monochrome</li>
+      <li>An optional Plasma widget that follows the tray icon style</li>
+      <li>No background daemon or extra runtime dependencies</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.NasirA1991.Gsp370Tray.desktop</launchable>
+  <url type="homepage">https://github.com/NasirA1991/gsp370-tray</url>
+  <url type="bugtracker">https://github.com/NasirA1991/gsp370-tray/issues</url>
+  <developer id="io.github.nasira1991">
+    <name>Nasir A.</name>
+  </developer>
+  <categories>
+    <category>Utility</category>
+  </categories>
+  <provides>
+    <binary>gsp370-tray</binary>
+  </provides>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The tray menu with battery status, sidetone and tray icon options</caption>
+      <image>https://raw.githubusercontent.com/NasirA1991/gsp370-tray/main/docs/screenshots/tray-menu.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The optional Plasma widget with the headphone dial</caption>
+      <image>https://raw.githubusercontent.com/NasirA1991/gsp370-tray/main/docs/screenshots/plasma-widget.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="2.2.2" date="2026-11-11">
+      <url>https://github.com/NasirA1991/gsp370-tray/releases/tag/v2.2.2</url>
+    </release>
+    <release version="2.2.1" date="2026-11-08">
+      <url>https://github.com/NasirA1991/gsp370-tray/releases/tag/v2.2.1</url>
+    </release>
+    <release version="2.2.0" date="2026-11-05">
+      <url>https://github.com/NasirA1991/gsp370-tray/releases/tag/v2.2.0</url>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>
