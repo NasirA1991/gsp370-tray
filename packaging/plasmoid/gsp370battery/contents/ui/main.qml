@@ -27,6 +27,7 @@ PlasmoidItem {
     readonly property color dialTrack: root.iconColor === "color" ? "#5d5d5d" : root.dialInk
     readonly property real dialTrackAlpha: root.iconColor === "color" ? 1.0 : 0.32
     readonly property int dialSize: Math.round(Kirigami.Units.iconSizes.smallMedium)
+    readonly property int compactLeftPadding: root.showCompact ? Math.max(6, Math.round(Kirigami.Units.smallSpacing * 1.5)) : 0
     readonly property color dialAccent: {
         if (root.iconColor === "light") {
             return "#ffffff";
@@ -148,12 +149,14 @@ PlasmoidItem {
     }
 
     compactRepresentation: Item {
-        implicitWidth: row.implicitWidth
+        implicitWidth: row.implicitWidth + root.compactLeftPadding
         implicitHeight: row.implicitHeight
 
         RowLayout {
             id: row
-            anchors.centerIn: parent
+            anchors.left: parent.left
+            anchors.leftMargin: root.compactLeftPadding
+            anchors.verticalCenter: parent.verticalCenter
             width: implicitWidth
             height: implicitHeight
             spacing: root.showDial ? Math.max(2, Math.round(Kirigami.Units.smallSpacing / 2)) : 0
