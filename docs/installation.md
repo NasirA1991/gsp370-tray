@@ -54,9 +54,6 @@ user documentation (including screenshots), changelog and licences. The
 installer installs into `/usr/local` by default, copies the documentation and
 writes an install manifest. `INSTALL.txt` is a short pointer to these steps.
 
-The published v2.2.2 archive predates this installer; use its manual
-`INSTALL.txt`. Archives produced from this revision contain both scripts.
-
 The prebuilt binary targets x86_64 Linux and needs glibc and a running D-Bus
 session. Low-battery notifications use the desktop notification service over
 D-Bus, with `notify-send` from `libnotify` as a fallback. The Plasma widget is
@@ -68,7 +65,7 @@ The AppImage bundles the tray binary, desktop entry, icon, AppStream metadata,
 udev rule and documentation in one file:
 
 ```bash
-VERSION=2.2.2  # replace with a release that includes the AppImage
+VERSION=2.3.0
 curl -fLO "https://github.com/NasirA1991/gsp370-tray/releases/download/v$VERSION/gsp370-tray-$VERSION-x86_64.AppImage"
 curl -fLO "https://github.com/NasirA1991/gsp370-tray/releases/download/v$VERSION/SHA256SUMS"
 sha256sum -c --ignore-missing SHA256SUMS
@@ -93,7 +90,7 @@ uninstall, quit the tray, disable **Start at login**, and delete the AppImage.
 Install the local bundle for the current user:
 
 ```bash
-VERSION=2.2.2  # replace with a release that includes the Flatpak
+VERSION=2.3.0
 curl -fLO "https://github.com/NasirA1991/gsp370-tray/releases/download/v$VERSION/gsp370-tray-$VERSION-x86_64.flatpak"
 flatpak install --user "./gsp370-tray-$VERSION-x86_64.flatpak"
 flatpak run io.github.NasirA1991.Gsp370Tray
@@ -332,9 +329,6 @@ Run the uninstaller from the unpacked archive:
 ```bash
 ./uninstall.sh
 ```
-
-The v2.2.2 archive predates `uninstall.sh`; remove its files using the manual
-steps in that archive's `INSTALL.txt`.
 
 ### AppImage
 

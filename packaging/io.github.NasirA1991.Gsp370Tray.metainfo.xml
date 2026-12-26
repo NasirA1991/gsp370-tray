@@ -42,6 +42,9 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="2.3.0" date="2026-12-26">
+      <url>https://github.com/NasirA1991/gsp370-tray/releases/tag/v2.3.0</url>
+    </release>
     <release version="2.2.2" date="2026-11-11">
       <url>https://github.com/NasirA1991/gsp370-tray/releases/tag/v2.2.2</url>
     </release>

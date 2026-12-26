@@ -68,9 +68,8 @@ interface, so the headset must be paired with its dongle.
 
 [Download the latest release](https://github.com/NasirA1991/gsp370-tray/releases/latest) · [Dongle permissions](docs/installation.md#dongle-permissions) · [Uninstall](docs/installation.md#uninstall)
 
-The AppImage, Flatpak and guided archive installer are produced by the release
-workflow. The published v2.2.2 release predates them; until the next tagged
-release, use the AUR package or build from source.
+The AppImage, Flatpak, prebuilt archive and Arch package are built from each
+tagged release and verified by the release workflow.
 
 The AUR package installs the tray app, udev rule, desktop entry and optional
 Plasma widget. Replug the dongle once if the tray reports a permission error
