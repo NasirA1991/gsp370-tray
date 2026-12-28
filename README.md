@@ -25,8 +25,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/tray-icon.png" width="336" alt="Headband and compact digit tray icons in colour and monochrome">
-  <br><sub>Headband and compact Digits · colour follows battery · light and dark monochrome</sub>
+  <img src="docs/tray-icon.png" width="660" alt="Dark and light panels showing Headband at 85%, 40%, 18% and 9%, then monochrome Headband and compact Digits">
 </p>
 
 GSP 370 Tray is a small native Rust app for Linux. It talks directly to the
