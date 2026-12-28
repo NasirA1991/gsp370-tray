@@ -5,6 +5,7 @@
 - Replace Headphone dial with **Headband** in the tray and Plasma widget.
   The arch shows the charge level and large tray icons retain the percentage.
   Existing dial settings select Headband automatically. Digits stays the default.
+- Upgrade to ksni 0.4 and zbus 6.9 to address RUSTSEC-2026-0724.
 - Refresh on udev hotplug events and configure polling intervals and battery alerts.
 - Adjust sidetone by scrolling and optionally restore the tray level on reconnect.
 - Add JSON status, a Waybar example and optional local battery history with CSV export.

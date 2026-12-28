@@ -12,7 +12,7 @@ use crate::{
     state_name, status, Probe, APP_ID,
 };
 use ksni::blocking::Handle;
-use ksni::menu::{CheckmarkItem, MenuItem, RadioGroup, RadioItem, StandardItem, SubMenu};
+use ksni::menu::{CheckmarkItem, MenuItem, RadioGroup, RadioItem, StandardItem, Submenu};
 use ksni::{Category, Status, ToolTip};
 use std::{
     sync::mpsc::{self, Receiver, Sender},
@@ -197,9 +197,11 @@ impl ksni::Tray for AppTray {
             items.push(
                 StandardItem {
                     label: "Fix device permissions…".into(),
-                    activate: Box::new(|_| {
+                    activate: Box::new(|_, _| {
                         if rule_installed() {
-                            notify("GSP 370 permissions", &existing_rule_guidance());
+                            thread::spawn(|| {
+                                notify("GSP 370 permissions", &existing_rule_guidance())
+                            });
                         } else {
                             thread::spawn(fix_device_permissions);
                         }
@@ -227,12 +229,12 @@ impl ksni::Tray for AppTray {
             .collect();
 
         items.push(
-            SubMenu {
+            Submenu {
                 label: format!("Sidetone ({}%)", self.sidetone),
                 enabled: connected,
                 submenu: vec![RadioGroup {
                     selected: self.sidetone_index(),
-                    select: Box::new(|this: &mut Self, index: usize| {
+                    select: Box::new(|this: &mut Self, index: usize, _| {
                         let percent = if index == 0 { 0 } else { index as u8 * 10 };
                         let _ = this.tx.send(Command::SetSidetone(percent));
                     }),
@@ -248,7 +250,7 @@ impl ksni::Tray for AppTray {
         items.push(
             StandardItem {
                 label: "Refresh now".into(),
-                activate: Box::new(|this: &mut Self| {
+                activate: Box::new(|this: &mut Self, _| {
                     let _ = this.tx.send(Command::Refresh);
                 }),
                 ..Default::default()
@@ -259,7 +261,7 @@ impl ksni::Tray for AppTray {
             CheckmarkItem {
                 label: "Low battery alerts".into(),
                 checked: self.alerts,
-                activate: Box::new(|this: &mut Self| {
+                activate: Box::new(|this: &mut Self, _| {
                     this.alerts = !this.alerts;
                     let _ = this.tx.send(Command::SetAlerts(this.alerts));
                 }),
@@ -271,7 +273,7 @@ impl ksni::Tray for AppTray {
             CheckmarkItem {
                 label: "Restore sidetone on reconnect".into(),
                 checked: self.restore,
-                activate: Box::new(|this: &mut Self| {
+                activate: Box::new(|this: &mut Self, _| {
                     this.restore = !this.restore;
                     let _ = this.tx.send(Command::SetRestore(this.restore));
                 }),
@@ -283,7 +285,7 @@ impl ksni::Tray for AppTray {
             CheckmarkItem {
                 label: "Start at login".into(),
                 checked: self.autostart,
-                activate: Box::new(|this: &mut Self| {
+                activate: Box::new(|this: &mut Self, _| {
                     let target = !this.autostart;
                     let result = if target {
                         write_autostart()
@@ -324,7 +326,7 @@ impl ksni::Tray for AppTray {
             })
             .collect();
         items.push(
-            SubMenu {
+            Submenu {
                 label: "Tray icon".into(),
                 submenu: vec![
                     RadioGroup {
@@ -332,7 +334,7 @@ impl ksni::Tray for AppTray {
                             IconStyle::Digits => 0,
                             IconStyle::Headband => 1,
                         },
-                        select: Box::new(|this: &mut Self, index: usize| {
+                        select: Box::new(|this: &mut Self, index: usize, _| {
                             let style = if index == 0 {
                                 IconStyle::Digits
                             } else {
@@ -350,7 +352,7 @@ impl ksni::Tray for AppTray {
                             .iter()
                             .position(|&mode| mode == effective_color)
                             .unwrap_or(0),
-                        select: Box::new(|this: &mut Self, index: usize| {
+                        select: Box::new(|this: &mut Self, index: usize, _| {
                             let Some(&mode) = icon_color_modes(this.icon_style).get(index) else {
                                 return;
                             };
@@ -369,7 +371,7 @@ impl ksni::Tray for AppTray {
         items.push(
             StandardItem {
                 label: "Quit".into(),
-                activate: Box::new(|_| std::process::exit(0)),
+                activate: Box::new(|_, _| std::process::exit(0)),
                 ..Default::default()
             }
             .into(),
@@ -381,7 +383,7 @@ impl ksni::Tray for AppTray {
         let _ = self.tx.send(Command::Refresh);
     }
 
-    fn scroll(&mut self, delta: i32, orientation: ksni::Orientation) {
+    fn scroll(&mut self, delta: i32, orientation: ksni::Orientation, _: Option<String>) {
         if self.state == TrayState::Connected
             && matches!(orientation, ksni::Orientation::Vertical)
             && delta != 0
@@ -389,7 +391,7 @@ impl ksni::Tray for AppTray {
             let _ = self.tx.send(Command::Scroll(delta.signum() as i8));
         }
     }
-    fn secondary_activate(&mut self, _x: i32, _y: i32) {
+    fn secondary_activate(&mut self, _x: i32, _y: i32, _: Option<String>) {
         let _ = self.tx.send(Command::Refresh);
     }
 }
@@ -514,7 +516,7 @@ fn update_from_probe(
             Some(&device_path)
         },
     );
-    let state_for_return = state;
+    let text_color = icon::theme_text_color();
     let updated = handle.update(|tray| {
         tray.state = state;
         tray.battery = battery;
@@ -522,12 +524,12 @@ fn update_from_probe(
         tray.device = device_path;
         tray.alerts = config.alerts;
         tray.autostart = autostart_enabled();
-        tray.text_color = icon::theme_text_color();
+        tray.text_color = text_color;
     });
     if updated.is_none() {
         std::process::exit(0);
     }
-    state_for_return
+    state
 }
 
 pub(crate) fn serial_loop(
@@ -711,7 +713,7 @@ mod tests {
             let tray_icon = menu
                 .iter()
                 .find_map(|item| match item {
-                    MenuItem::SubMenu(submenu) if submenu.label == "Tray icon" => Some(submenu),
+                    MenuItem::Submenu(submenu) if submenu.label == "Tray icon" => Some(submenu),
                     _ => None,
                 })
                 .expect("Tray icon submenu");
@@ -739,7 +741,7 @@ mod tests {
             assert!(
                 !menu.iter().any(|item| matches!(
                     item,
-                    MenuItem::SubMenu(submenu)
+                    MenuItem::Submenu(submenu)
                         if submenu.label.starts_with("Icon style")
                             || submenu.label.starts_with("Icon colour")
                 )),

@@ -442,22 +442,26 @@ fn kde_window_background() -> Option<[u8; 3]> {
 /// 1 means dark, 2 means light, and 0 means no preference.  The portal is the
 /// primary source because it also works on GNOME and other non-KDE desktops.
 fn portal_color_scheme() -> Option<bool> {
-    let connection = zbus::blocking::Connection::session().ok()?;
-    let proxy = zbus::blocking::Proxy::new(
-        &connection,
-        "org.freedesktop.portal.Desktop",
-        "/org/freedesktop/portal/desktop",
-        "org.freedesktop.portal.Settings",
-    )
-    .ok()?;
-    let value: zbus::zvariant::OwnedValue = proxy
-        .call("ReadOne", &("org.freedesktop.appearance", "color-scheme"))
+    zruntime::block_on(async {
+        let connection = zbus::Connection::session().await.ok()?;
+        let proxy = zbus::Proxy::new(
+            &connection,
+            "org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings",
+        )
+        .await
         .ok()?;
-    match u32::try_from(value).ok()? {
-        1 => Some(true),
-        2 => Some(false),
-        _ => None,
-    }
+        let value: zbus::wire::OwnedVariant = proxy
+            .call("ReadOne", &("org.freedesktop.appearance", "color-scheme"))
+            .await
+            .ok()?;
+        match u32::try_from(value).ok()? {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    })
 }
 
 /// Pick black-ish or white-ish foreground text for the current panel theme.

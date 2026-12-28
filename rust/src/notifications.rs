@@ -1,36 +1,42 @@
 use std::process::Command as ProcessCommand;
 
 fn notify_dbus(title: &str, body: &str) -> bool {
-    use std::collections::HashMap;
-    use zbus::zvariant::Value;
+    zruntime::block_on(async {
+        use std::collections::HashMap;
+        use zbus::wire::Variant;
 
-    let Ok(connection) = zbus::blocking::Connection::session() else {
-        return false;
-    };
-    let Ok(proxy) = zbus::blocking::Proxy::new(
-        &connection,
-        "org.freedesktop.Notifications",
-        "/org/freedesktop/Notifications",
-        "org.freedesktop.Notifications",
-    ) else {
-        return false;
-    };
-    let actions: Vec<&str> = Vec::new();
-    let hints: HashMap<&str, Value<'_>> = HashMap::new();
-    let call: Result<u32, _> = proxy.call(
-        "Notify",
-        &(
-            "GSP 370 Tray",
-            0u32,
-            "gsp370-tray",
-            title,
-            body,
-            actions,
-            hints,
-            -1i32,
-        ),
-    );
-    call.is_ok()
+        let Ok(connection) = zbus::Connection::session().await else {
+            return false;
+        };
+        let Ok(proxy) = zbus::Proxy::new(
+            &connection,
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+        )
+        .await
+        else {
+            return false;
+        };
+        let actions: Vec<&str> = Vec::new();
+        let hints: HashMap<&str, Variant<'_>> = HashMap::new();
+        let call: Result<u32, _> = proxy
+            .call(
+                "Notify",
+                &(
+                    "GSP 370 Tray",
+                    0u32,
+                    "gsp370-tray",
+                    title,
+                    body,
+                    actions,
+                    hints,
+                    -1i32,
+                ),
+            )
+            .await;
+        call.is_ok()
+    })
 }
 
 pub(crate) fn notify(title: &str, body: &str) {
