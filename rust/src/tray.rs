@@ -302,12 +302,12 @@ impl ksni::Tray for AppTray {
             .into(),
         );
 
-        let style_options = [IconStyle::Digits, IconStyle::Headset]
+        let style_options = [IconStyle::Digits, IconStyle::Headband]
             .into_iter()
             .map(|style| RadioItem {
                 label: match style {
                     IconStyle::Digits => "Digits".into(),
-                    IconStyle::Headset => "Headphone dial".into(),
+                    IconStyle::Headband => "Headband".into(),
                 },
                 ..Default::default()
             })
@@ -330,13 +330,13 @@ impl ksni::Tray for AppTray {
                     RadioGroup {
                         selected: match self.icon_style {
                             IconStyle::Digits => 0,
-                            IconStyle::Headset => 1,
+                            IconStyle::Headband => 1,
                         },
                         select: Box::new(|this: &mut Self, index: usize| {
                             let style = if index == 0 {
                                 IconStyle::Digits
                             } else {
-                                IconStyle::Headset
+                                IconStyle::Headband
                             };
                             this.icon_style = style;
                             let _ = this.tx.send(Command::SetIconStyle(style));
@@ -411,7 +411,7 @@ fn icon_color_modes(style: IconStyle) -> &'static [IconColorMode] {
     ];
     match style {
         IconStyle::Digits => &DIGITS,
-        IconStyle::Headset => &HEADSET,
+        IconStyle::Headband => &HEADSET,
     }
 }
 
@@ -420,7 +420,7 @@ pub(crate) fn icon_color_for_style(
     mode: IconColorMode,
     text_color: [u8; 3],
 ) -> IconColorMode {
-    if style == IconStyle::Headset || mode != IconColorMode::Colour {
+    if style == IconStyle::Headband || mode != IconColorMode::Colour {
         return mode;
     }
     // Digits have no accent colour. Pair them with the monochrome ink that
@@ -441,7 +441,7 @@ fn icon_color_after_style_change(
     mode: IconColorMode,
     text_color: [u8; 3],
 ) -> IconColorMode {
-    if next == IconStyle::Headset && previous != IconStyle::Headset {
+    if next == IconStyle::Headband && previous != IconStyle::Headband {
         return IconColorMode::Colour;
     }
     icon_color_for_style(next, mode, text_color)
@@ -727,7 +727,7 @@ mod tests {
                     .iter()
                     .map(|item| item.label.as_str())
                     .collect::<Vec<_>>(),
-                ["Digits", "Headphone dial"]
+                ["Digits", "Headband"]
             );
             assert!(matches!(tray_icon.submenu[1], MenuItem::Separator));
 
@@ -760,7 +760,7 @@ mod tests {
             ]
         );
         let headset = Config {
-            icon_style: IconStyle::Headset,
+            icon_style: IconStyle::Headband,
             icon_color: IconColorMode::Colour,
             ..Config::default()
         };
@@ -789,13 +789,13 @@ mod tests {
             IconColorMode::Dark
         );
         assert_eq!(
-            icon_color_for_style(IconStyle::Headset, IconColorMode::Colour, [28, 30, 34]),
+            icon_color_for_style(IconStyle::Headband, IconColorMode::Colour, [28, 30, 34]),
             IconColorMode::Colour
         );
         assert_eq!(
             icon_color_after_style_change(
                 IconStyle::Digits,
-                IconStyle::Headset,
+                IconStyle::Headband,
                 IconColorMode::Light,
                 [245, 247, 250]
             ),
@@ -803,7 +803,7 @@ mod tests {
         );
         assert_eq!(
             icon_color_after_style_change(
-                IconStyle::Headset,
+                IconStyle::Headband,
                 IconStyle::Digits,
                 IconColorMode::Colour,
                 [28, 30, 34]
@@ -812,8 +812,8 @@ mod tests {
         );
         assert_eq!(
             icon_color_after_style_change(
-                IconStyle::Headset,
-                IconStyle::Headset,
+                IconStyle::Headband,
+                IconStyle::Headband,
                 IconColorMode::Light,
                 [245, 247, 250]
             ),

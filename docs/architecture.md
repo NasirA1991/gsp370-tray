@@ -74,7 +74,7 @@ The tray menu communicates with the serial worker through a
 - `SetAlerts(enabled)` updates the config and the menu.
 - `SetIconStyle(style)` updates the config and redraws the tray icon.
   Switching to `digits` also converts `icon_color=color` to a monochrome mode;
-  switching from `digits` to `headset` selects `icon_color=color`.
+  switching from `digits` to `headband` selects `icon_color=color`.
 
 The worker sleeps until the next poll or a command. Poll intervals depend on
 the last state. These are the configurable defaults.
@@ -150,10 +150,10 @@ explicit device may differ from the cached one.
 `icon.rs` generates several pixmap sizes (`16`, `22`, `24`, `32`, `48`, `64`,
 `128`) for every state, two styles and three colour modes. **Digits** uses
 bitmap faces at small sizes so the percentage stays legible in a 22 px panel
-slot, and puts larger digits inside a battery ring. **Headphone dial** draws a
-headphone glyph inside a thin grey battery ring and adds the percentage below
-the glyph at 48 px and larger; at smaller sizes the ring and glyph are used
-and the tooltip carries the percentage. Larger text uses the embedded Noto
+slot, and puts larger digits inside a battery ring. **Headband** fills the arch
+between two solid ear cups from left to right. The unfilled portion uses
+32% opacity. The percentage appears below the cups at 48 px and larger,
+and in the tooltip at every size. Larger text uses the embedded Noto
 Sans Medium subset, which carries the digits and the percent sign. The icon
 is transparent. In the **Colour** mode the text colour is selected from:
 
@@ -162,17 +162,17 @@ is transparent. In the **Colour** mode the text colour is selected from:
 3. KDE's `[Colors:Window]` background brightness;
 4. the `GTK_THEME` name.
 
-The ring and headphone glyph use the state accent: green for a normal charge,
+The arch uses the state accent: green for a normal charge,
 amber at 21–40 %, orange at 11–20 %, red at 10 % or less, and muted grey when
 off or disconnected. Disconnected, permission and error states also use their
 own accents; the headset-off state uses a passive StatusNotifierItem status so
 tray hosts that hide irrelevant items can hide it. The **Light monochrome**
 and **Dark monochrome** modes ignore the themed text colour and state accents
 and use white (`#ffffff`) or near-black (`#1a1a1a`) ink; battery progress is
-shown by the opacity of the ring. The Plasma widget provides a text
+shown by the opacity of the gauge. The Plasma widget provides a text
 alternative for users who prefer a larger, native panel label and follows the
-same style and colour settings: with **Headphone dial** selected it draws a
-small dial instead of the text.
+same style and colour settings: with **Headband** selected it draws a
+small headband instead of the text.
 
 ## Configuration and desktop integration
 
@@ -184,11 +184,11 @@ The config is a four-key `key=value` file:
 
 `sidetone` is the last value saved by the tray menu; `alerts` controls
 low-battery notifications; `icon_style` selects `digits` (default) or
-`headset`; `icon_color` selects `color` (default), `light` or `dark`. Since
+`headband`; `icon_color` selects `color` (default), `light` or `dark`. Since
 **Digits** has no accent colour, `color` is normalized to the `light` or
 `dark` mode that matches the panel; the menu omits the **Colour** choice for
-that style. Switching from `digits` to `headset` selects `color` so the
-headphone dial's colour palette is ready immediately. The parser is
+that style. Switching from `digits` to `headband` selects `color` so the
+headband gauge's colour palette is ready immediately. The parser is
 deliberately small and the file is rewritten
 atomically.
 

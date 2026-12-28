@@ -260,7 +260,7 @@ relevant** behaviour. This is not a crash. Click the widget to refresh it
 immediately.
 
 The widget follows the tray's **Tray icon** style and palette. If it still
-shows text after you select **Headphone dial**, click the widget to refresh
+shows text after you select **Headband**, click the widget to refresh
 immediately or wait for its 60-second refresh.
 
 ## Start at login does not work

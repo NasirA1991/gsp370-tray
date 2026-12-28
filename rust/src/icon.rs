@@ -18,16 +18,16 @@ pub enum TrayState {
 pub enum IconStyle {
     /// Compact battery percentage (the original look).
     Digits,
-    /// Headphone glyph inside a battery progress ring. Large icons also show
+    /// The headband itself shows battery progress. Large icons also show
     /// the percentage underneath, like the desktop app icon.
-    Headset,
+    Headband,
 }
 
 impl IconStyle {
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "digits" | "digit" => Some(Self::Digits),
-            "headset" | "headset-dial" | "dial" => Some(Self::Headset),
+            "headband" | "headset" | "headset-dial" | "dial" => Some(Self::Headband),
             _ => None,
         }
     }
@@ -35,7 +35,7 @@ impl IconStyle {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Digits => "digits",
-            Self::Headset => "headset",
+            Self::Headband => "headband",
         }
     }
 }
@@ -260,7 +260,7 @@ impl TextMask {
     }
 
     /// Render a label with an explicit font size and vertical centre. Used by
-    /// the headset style, where the percentage sits underneath the dial.
+    /// the headband style, where the percentage sits underneath the headband.
     fn font_mask(size: u32, label: &str, font_size: f32, center_y: f32) -> Option<Self> {
         let font = FontRef::try_from_slice(FONT_BYTES).ok()?;
         // `PxScale` is the line height (ascent + descent), not the em size.
@@ -340,58 +340,63 @@ fn rounded_rect_sdf(x: f64, y: f64, half_w: f64, half_h: f64, radius: f64) -> f6
     (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - radius
 }
 
-/// Returns true when `(dx, dy)` (relative to the centre of the dial) lands on
-/// the headphone glyph. The glyph is intentionally geometric instead of using
-/// a second embedded font: it stays crisp at 16 px and needs no new crates.
-fn headphone_glyph(dx: f64, dy: f64, size: f64, scale: f64) -> bool {
-    let dx = dx / scale;
-    let dy = dy / scale;
+const HEADBAND_TEXT_MIN_SIZE: f64 = 48.0;
 
-    // Proportions traced from the reference dial: a hollow half-circle
-    // headband, short vertical arms, and two hollow rounded ear cups.
-    let band_radius = size * 0.1386;
-    let band_half = size * 0.0180;
-    let on_band = dy <= 0.0 && ((dx * dx + dy * dy).sqrt() - band_radius).abs() <= band_half;
-    if on_band {
-        return true;
+/// Work in a 24-unit square, leaving space below the cups for large labels.
+/// Battery progress runs from the left ear to the right along the arch.
+fn headband(x: f64, y: f64, size: f64, text: Option<&TextMask>, paint: &IconPaint) -> [f32; 4] {
+    let mono = paint.color_mode.ink();
+    let connected = paint.state == TrayState::Connected;
+    let ink = mono.unwrap_or_else(|| {
+        if connected {
+            paint.text_color
+        } else {
+            accent(paint.state, None)
+        }
+    });
+    let scale = if text.is_some() { size * 0.74 } else { size };
+    let dx = (x - size * 0.5) * 24.0 / scale;
+    let dy = y * 24.0 / scale - 12.0;
+    let rgba = |c: [u8; 3], a| [c[0] as f32, c[1] as f32, c[2] as f32, a];
+    let cup = rounded_rect_sdf(dx.abs() - 7.75, dy - 4.75, 3.25, 4.75, 2.5) <= 0.0;
+    if cup {
+        return rgba(ink, if connected { 1.0 } else { 0.55 });
     }
 
-    let cup_x = size * 0.1084;
-    let cup_y = size * 0.0895;
-    let cup_half_w = size * 0.0543;
-    let cup_half_h = size * 0.0741;
-    let cup_radius = size * 0.0331;
-
-    // The short arms connect the headband's horizontal ends with the outer
-    // walls of the ear cups.
-    if dy >= 0.0 && dy <= cup_y && (dx.abs() - band_radius).abs() <= band_half {
-        return true;
-    }
-
-    let inner_half_w = size * 0.0150;
-    let inner_half_h = size * 0.0392;
-    let inner_radius = size * 0.011;
-    [dx - cup_x, dx + cup_x].into_iter().any(|x| {
-        rounded_rect_sdf(x, dy - cup_y, cup_half_w, cup_half_h, cup_radius) <= 0.0
-            && rounded_rect_sdf(x, dy - cup_y, inner_half_w, inner_half_h, inner_radius) > 0.0
-    })
-}
-
-/// Headset dial palette from the reference artwork: a mid-grey track and a
-/// light theme-aware ink for the glyph and percentage.
-const HEADSET_TRACK: [u8; 3] = [93, 93, 93];
-const HEADSET_INK_LIGHT: [u8; 3] = [235, 235, 235];
-const HEADSET_TEXT_MIN_SIZE: f64 = 48.0;
-
-fn headset_ink(text_color: [u8; 3]) -> [u8; 3] {
-    let luminance = 0.2126 * text_color[0] as f32
-        + 0.7152 * text_color[1] as f32
-        + 0.0722 * text_color[2] as f32;
-    if luminance >= 140.0 {
-        HEADSET_INK_LIGHT
+    let radius = 9.5;
+    let half = 1.4;
+    let on_band = if dy <= 0.0 {
+        (dx.hypot(dy) - radius).abs() <= half
     } else {
-        text_color
+        dy <= 2.0 && (dx.abs() - radius).abs() <= half
+    };
+    if on_band {
+        if !connected {
+            return rgba(ink, 0.45);
+        }
+        let level = paint.battery.unwrap_or(0).min(100);
+        let angle = std::f64::consts::PI * f64::from(level) / 100.0;
+        let filled = level > 0
+            && (dy.min(0.0).abs().atan2(-dx) <= angle
+                || (dx + radius * angle.cos()).hypot(dy + radius * angle.sin()) <= half);
+        if filled {
+            let color = mono.unwrap_or_else(|| {
+                if paint.text_color[0] < 140 {
+                    match level {
+                        0..=10 => [200, 36, 52],
+                        11..=20 => [189, 84, 0],
+                        21..=40 => [150, 104, 0],
+                        _ => [18, 131, 72],
+                    }
+                } else {
+                    accent(paint.state, paint.battery)
+                }
+            });
+            return rgba(color, 1.0);
+        }
+        return rgba(ink, 0.32);
     }
+    draw_text(x, y, size, text, ink)
 }
 
 fn config_home() -> Option<PathBuf> {
@@ -512,45 +517,23 @@ fn sample(x: f64, y: f64, size: f64, text: Option<&TextMask>, paint: &IconPaint)
     let center = size / 2.0;
     let compact = size <= 24.0;
     let has_text = text.is_some();
-    let headset_ink_color = headset_ink(text_color);
+    if style == IconStyle::Headband {
+        return headband(x, y, size, text, paint);
+    }
     let mono_ink = color_mode.ink();
-
-    // Compact "digits" connected icons are text-only, exactly as before.
-    // The headset style keeps its dial at every size, including large icons
-    // that also show the percentage beneath it.
-    if style == IconStyle::Digits && compact && has_text {
+    if compact && has_text {
         return draw_text(x, y, size, text, mono_ink.unwrap_or(text_color));
     }
-
-    let (ring_cx, ring_cy, ring_radius, ring_half, glyph_scale) = match style {
-        IconStyle::Digits => {
-            if compact {
-                (center, center, size * 0.40, size * 0.065, 0.0)
-            } else {
-                (center, size * 0.385, size * 0.385, size * 0.0425, 0.0)
-            }
-        }
-        IconStyle::Headset => {
-            if size >= HEADSET_TEXT_MIN_SIZE {
-                // Full reference layout: dial in the upper part, percentage
-                // with a percent sign underneath.
-                (center, size * 0.392, size * 0.266, size * 0.0152, 1.0)
-            } else {
-                // Too small for a legible percentage: enlarge the dial and
-                // glyph to fill the tray slot while keeping the same ratios.
-                (center, center, size * 0.40, size * 0.024, 0.40 / 0.266)
-            }
-        }
+    let (ring_cx, ring_cy, ring_radius, ring_half) = if compact {
+        (center, center, size * 0.40, size * 0.065)
+    } else {
+        (center, size * 0.385, size * 0.385, size * 0.0425)
     };
-
     let dx = x - ring_cx;
     let dy = y - ring_cy;
     let radius = (dx * dx + dy * dy).sqrt();
 
-    let track = match style {
-        IconStyle::Digits => [72, 78, 87],
-        IconStyle::Headset => HEADSET_TRACK,
-    };
+    let track = [72, 78, 87];
     if (radius - ring_radius).abs() <= ring_half {
         let (color, alpha) = if let Some(ink) = mono_ink {
             if state == TrayState::Connected {
@@ -578,25 +561,7 @@ fn sample(x: f64, y: f64, size: f64, text: Option<&TextMask>, paint: &IconPaint)
         return [color[0] as f32, color[1] as f32, color[2] as f32, alpha];
     }
 
-    if style == IconStyle::Headset && headphone_glyph(dx, dy, size, glyph_scale) {
-        let color = if let Some(ink) = mono_ink {
-            ink
-        } else if state == TrayState::Connected {
-            headset_ink_color
-        } else {
-            accent(state, battery)
-        };
-        return [color[0] as f32, color[1] as f32, color[2] as f32, 1.0];
-    }
-
-    let text_color = if let Some(ink) = mono_ink {
-        ink
-    } else if style == IconStyle::Headset {
-        headset_ink_color
-    } else {
-        text_color
-    };
-    draw_text(x, y, size, text, text_color)
+    draw_text(x, y, size, text, mono_ink.unwrap_or(text_color))
 }
 
 fn within_progress(dx: f64, dy: f64, level: u8) -> bool {
@@ -651,7 +616,7 @@ fn render(
     };
     let text = match style {
         IconStyle::Digits => TextMask::new(size as u32, &label),
-        IconStyle::Headset if size as f64 >= HEADSET_TEXT_MIN_SIZE && !label.is_empty() => {
+        IconStyle::Headband if size as f64 >= HEADBAND_TEXT_MIN_SIZE && !label.is_empty() => {
             let label = format!("{label}%");
             TextMask::font_mask(
                 size as u32,
@@ -660,7 +625,7 @@ fn render(
                 size as f32 * 0.852,
             )
         }
-        IconStyle::Headset => None,
+        IconStyle::Headband => None,
     };
     let mut data = Vec::with_capacity((size * size * 4) as usize);
 
@@ -753,7 +718,7 @@ mod tests {
 
     #[test]
     fn icons_have_transparent_corners() {
-        for style in [IconStyle::Digits, IconStyle::Headset] {
+        for style in [IconStyle::Digits, IconStyle::Headband] {
             for icon in icons(
                 TrayState::Connected,
                 Some(87),
@@ -784,11 +749,12 @@ mod tests {
     #[test]
     fn parses_icon_styles() {
         assert_eq!(IconStyle::parse("digits"), Some(IconStyle::Digits));
-        assert_eq!(IconStyle::parse(" Headset "), Some(IconStyle::Headset));
-        assert_eq!(IconStyle::parse("headset-dial"), Some(IconStyle::Headset));
+        assert_eq!(IconStyle::parse("headband"), Some(IconStyle::Headband));
+        assert_eq!(IconStyle::parse(" Headset "), Some(IconStyle::Headband));
+        assert_eq!(IconStyle::parse("headset-dial"), Some(IconStyle::Headband));
         assert_eq!(IconStyle::parse("unknown"), None);
         assert_eq!(IconStyle::Digits.as_str(), "digits");
-        assert_eq!(IconStyle::Headset.as_str(), "headset");
+        assert_eq!(IconStyle::Headband.as_str(), "headband");
     }
 
     #[test]
@@ -810,7 +776,7 @@ mod tests {
 
     #[test]
     fn monochrome_icons_are_strictly_achromatic() {
-        for style in [IconStyle::Digits, IconStyle::Headset] {
+        for style in [IconStyle::Digits, IconStyle::Headband] {
             for mode in [IconColorMode::Light, IconColorMode::Dark] {
                 for size in SIZES {
                     for state in [
@@ -843,7 +809,7 @@ mod tests {
             TrayState::Connected,
             Some(25),
             [28, 30, 34],
-            IconStyle::Headset,
+            IconStyle::Headband,
             IconColorMode::Light,
         );
         let dark = render(
@@ -851,7 +817,7 @@ mod tests {
             TrayState::Connected,
             Some(25),
             [245, 247, 250],
-            IconStyle::Headset,
+            IconStyle::Headband,
             IconColorMode::Dark,
         );
         let has_opaque_color = |data: &[u8], color: [u8; 3]| {
@@ -881,17 +847,16 @@ mod tests {
     }
 
     #[test]
-    fn headset_style_draws_a_dial_and_glyph_at_compact_sizes() {
+    fn headband_fills_compact_sizes() {
         let list = icons(
             TrayState::Connected,
             Some(87),
             [255, 255, 255],
-            IconStyle::Headset,
+            IconStyle::Headband,
             IconColorMode::Colour,
         );
         for icon in list.iter().filter(|icon| icon.width <= 24) {
-            // The dial must reach the top third of the canvas; at 16 px its
-            // thin reference-style ring no longer lands on one fixed row.
+            assert_eq!(centre_alpha(icon, icon.width / 2, icon.height - 2), 0);
             let mid = icon.width / 2;
             let mut opaque = 0;
             for y in 0..icon.height {
@@ -904,103 +869,75 @@ mod tests {
             assert!(opaque > 40, "{}px headset icon is empty", icon.width);
             assert!(
                 (0..icon.height / 3).any(|y| (mid - 1..=mid).any(|x| centre_alpha(icon, x, y) > 0)),
-                "{}px headset icon has no ring at the top",
+                "{}px headset icon has no arch at the top",
                 icon.width
             );
         }
     }
 
     #[test]
-    fn headset_style_shows_the_percentage_on_large_icons() {
-        let a = icons(
-            TrayState::Connected,
-            Some(87),
-            [255, 255, 255],
-            IconStyle::Headset,
-            IconColorMode::Colour,
-        );
-        let b = icons(
-            TrayState::Connected,
-            Some(12),
-            [255, 255, 255],
-            IconStyle::Headset,
-            IconColorMode::Colour,
-        );
-        let large = |list: &[Icon]| {
-            list.iter()
-                .find(|icon| icon.width == 64)
-                .unwrap()
-                .data
-                .clone()
-        };
-        assert_ne!(large(&a), large(&b));
-        // Digits style remains pixel-identical to the old behaviour at 64 px.
-        let digits = icons(
-            TrayState::Connected,
-            Some(87),
-            [255, 255, 255],
-            IconStyle::Digits,
-            IconColorMode::Colour,
-        );
-        assert_eq!(
-            large(&digits),
-            icons(
-                TrayState::Connected,
-                Some(87),
-                [255, 255, 255],
-                IconStyle::Digits,
-                IconColorMode::Colour,
-            )
-            .iter()
-            .find(|icon| icon.width == 64)
-            .unwrap()
-            .data
-        );
+    fn headband_progress_and_label() {
+        for size in SIZES {
+            let image = |level| {
+                render(
+                    size,
+                    TrayState::Connected,
+                    Some(level),
+                    [245, 247, 250],
+                    IconStyle::Headband,
+                    IconColorMode::Colour,
+                )
+            };
+            let empty = image(0);
+            let half = image(50);
+            let full = image(100);
+            let colored = |data: &[u8], right: bool| {
+                data.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, px)| {
+                        (i % size as usize >= size as usize / 2) == right
+                            && px[0] > 128
+                            && px[2] > px[1]
+                            && px[2] - px[1] > 40
+                    })
+                    .count()
+            };
+            assert_eq!(colored(&empty, false), 0);
+            assert!(colored(&half, false) > colored(&half, true));
+            assert!(colored(&full, true) > colored(&half, true));
+            if size >= 48 {
+                let start = (size * size * 3) as usize;
+                assert!(half[start..]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|px| px[0] > 128));
+                assert_ne!(half[start..], full[start..]);
+            }
+        }
     }
 
     #[test]
-    fn headset_style_uses_the_reference_palette_and_percent_label() {
-        let size = 128;
+    fn headband_track_is_translucent_and_cups_are_solid() {
         let data = render(
-            size,
+            24,
             TrayState::Connected,
             Some(25),
             [245, 247, 250],
-            IconStyle::Headset,
+            IconStyle::Headband,
             IconColorMode::Colour,
         );
-        let (mut track, mut amber, mut ink, mut label_ink) = (0, 0, 0, 0);
-        let label_top = (size as f64 * 0.79) as i32;
-        for y in 0..size {
-            for x in 0..size {
-                let i = ((y * size + x) * 4) as usize;
-                if data[i] < 250 {
-                    continue;
-                }
-                let (r, g, b) = (data[i + 1] as i32, data[i + 2] as i32, data[i + 3] as i32);
-                if (r - 93).abs() <= 2 && (g - 93).abs() <= 2 && (b - 93).abs() <= 2 {
-                    track += 1;
-                } else if (r - 250).abs() <= 2 && (g - 186).abs() <= 2 && b <= 2 {
-                    amber += 1;
-                } else if (r - 235).abs() <= 2 && (g - 235).abs() <= 2 && (b - 235).abs() <= 2 {
-                    ink += 1;
-                    if y >= label_top {
-                        label_ink += 1;
-                    }
-                }
-            }
-        }
-        assert!(track > 50, "grey ring track missing: {track}");
-        assert!(amber > 50, "amber progress arc missing: {amber}");
-        assert!(ink > 100, "headphone ink missing: {ink}");
-        assert!(
-            label_ink > 20,
-            "percentage label below the dial missing: {label_ink}"
-        );
+        let px = |x: usize, y: usize| &data[(24 * y + x) * 4..(24 * y + x + 1) * 4];
+        assert_eq!(px(4, 17), [255, 245, 247, 250]);
+        assert_eq!(px(19, 17), px(4, 17));
+        assert!((75..90).contains(&px(12, 2)[0]));
+        assert!(data.as_chunks::<4>().0.contains(&[255, 250, 186, 0]));
     }
 
     #[test]
-    fn headset_percentage_keeps_the_reference_proportions() {
+    fn headband_percentage_keeps_the_reference_proportions() {
         let size = 128u32;
         let font_size = size as f32 * 0.160;
         let center_y = size as f32 * 0.852;
@@ -1025,7 +962,7 @@ mod tests {
         );
         assert!(
             ((y0 + y1) as f32 / 2.0 - center_y).abs() <= 1.5,
-            "percent label is not centred below the dial"
+            "percent label is not centred below the headband"
         );
 
         let digits = TextMask::font_mask(size, "25", font_size, center_y).unwrap();

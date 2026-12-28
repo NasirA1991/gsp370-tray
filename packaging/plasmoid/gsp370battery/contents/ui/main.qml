@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 
@@ -20,15 +21,13 @@ PlasmoidItem {
     readonly property color labelColor: root.darkPanel ? "#f5f7fa" : "#1c1e22"
     readonly property bool hasError: linkState === "no-dongle" || linkState === "permission" || linkState === "error"
     readonly property bool showCompact: (linkState === "on" && percent >= 0) || hasError
-    readonly property bool showDial: root.showCompact && root.linkState === "on" && root.percent >= 0 && root.iconStyle === "headset"
+    readonly property bool showHeadband: root.showCompact && root.linkState === "on" && root.percent >= 0 && root.iconStyle === "headband"
     readonly property string compactText: linkState === "on" && percent >= 0 ? percent + "%" : (hasError ? "!" : "")
-    readonly property color dialInk: root.iconColor === "light" ? "#ffffff" : (root.iconColor === "dark" ? "#1a1a1a" : root.labelColor)
+    readonly property color headbandInk: root.iconColor === "light" ? "#ffffff" : (root.iconColor === "dark" ? "#1a1a1a" : root.labelColor)
     readonly property color widgetTextColor: root.iconColor === "light" ? "#ffffff" : (root.iconColor === "dark" ? "#1a1a1a" : root.labelColor)
-    readonly property color dialTrack: root.iconColor === "color" ? "#5d5d5d" : root.dialInk
-    readonly property real dialTrackAlpha: root.iconColor === "color" ? 1.0 : 0.32
-    readonly property int dialSize: Math.round(Kirigami.Units.iconSizes.smallMedium)
+    readonly property int headbandSize: Math.round(Kirigami.Units.iconSizes.smallMedium)
     readonly property int compactLeftPadding: root.showCompact ? Math.max(6, Math.round(Kirigami.Units.smallSpacing * 1.5)) : 0
-    readonly property color dialAccent: {
+    readonly property color headbandAccent: {
         if (root.iconColor === "light") {
             return "#ffffff";
         }
@@ -36,15 +35,15 @@ PlasmoidItem {
             return "#1a1a1a";
         }
         if (root.percent <= 10) {
-            return "#ff5c5c";
+            return root.darkPanel ? "#ff5c5c" : "#c82434";
         }
         if (root.percent <= 20) {
-            return "#ffb454";
+            return root.darkPanel ? "#ffb454" : "#bd5400";
         }
         if (root.percent <= 40) {
-            return "#faba00";
+            return root.darkPanel ? "#faba00" : "#966800";
         }
-        return "#5ee08a";
+        return root.darkPanel ? "#5ee08a" : "#128348";
     }
 
     Plasmoid.title: "GSP 370 Battery"
@@ -54,12 +53,6 @@ PlasmoidItem {
 
     toolTipMainText: "GSP 370"
     toolTipSubText: root.stateText()
-
-    onPercentChanged: dial.requestPaint()
-    onIconStyleChanged: dial.requestPaint()
-    onIconColorChanged: dial.requestPaint()
-    onDarkPanelChanged: dial.requestPaint()
-    onLinkStateChanged: dial.requestPaint()
 
     function stateText() {
         switch (root.linkState) {
@@ -94,58 +87,43 @@ PlasmoidItem {
         ctx.lineTo(left, top + radius);
         ctx.quadraticCurveTo(left, top, left + radius, top);
         ctx.closePath();
-        ctx.stroke();
+        ctx.fill();
     }
 
-    function paintDial(ctx) {
-        const size = root.dialSize;
-        const center = size / 2;
-        const ringRadius = size * 0.40;
-        const ringWidth = Math.max(1.2, size * 0.055);
-
+    function paintHeadband(ctx) {
+        const size = root.headbandSize;
+        const unit = size / 24;
+        const fraction = Math.max(0, Math.min(100, root.percent)) / 100;
         ctx.clearRect(0, 0, size, size);
-        ctx.lineCap = "butt";
-
-        // Battery track and progress arc, matching the tray icon's dial.
-        ctx.globalAlpha = root.dialTrackAlpha;
-        ctx.strokeStyle = root.dialTrack;
-        ctx.lineWidth = ringWidth;
-        ctx.beginPath();
-        ctx.arc(center, center, ringRadius, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.globalAlpha = 1.0;
-        ctx.strokeStyle = root.dialAccent;
-        ctx.beginPath();
-        ctx.arc(center, center, ringRadius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0, Math.min(100, root.percent)) / 100);
-        ctx.stroke();
-
-        // Headphone glyph traced from the tray icon's reference proportions.
-        const scale = 0.40 / 0.266;
-        const bandRadius = size * 0.1386 * scale;
-        const glyphWidth = Math.max(1.15, size * 0.0180 * scale * 2);
-        const cupX = size * 0.1084 * scale;
-        const cupY = size * 0.0895 * scale;
-        const cupHalfW = size * 0.0543 * scale;
-        const cupHalfH = size * 0.0741 * scale;
-        const cupRadius = size * 0.0331 * scale;
-
-        ctx.strokeStyle = root.dialInk;
-        ctx.lineWidth = glyphWidth;
+        ctx.save();
+        ctx.scale(unit, unit);
         ctx.lineCap = "round";
+        ctx.lineWidth = 2.8;
+        ctx.globalAlpha = 0.32;
+        ctx.strokeStyle = root.headbandInk;
         ctx.beginPath();
-        ctx.arc(center, center, bandRadius, Math.PI, Math.PI * 2);
+        ctx.moveTo(2.5, 14);
+        ctx.lineTo(2.5, 12);
+        ctx.arc(12, 12, 9.5, Math.PI, 2 * Math.PI);
+        ctx.lineTo(21.5, 14);
         ctx.stroke();
 
-        ctx.beginPath();
-        ctx.moveTo(center - bandRadius, center);
-        ctx.lineTo(center - bandRadius, center + cupY);
-        ctx.moveTo(center + bandRadius, center);
-        ctx.lineTo(center + bandRadius, center + cupY);
-        ctx.stroke();
-
-        root.paintCup(ctx, center - cupX, center + cupY, cupHalfW, cupHalfH, cupRadius);
-        root.paintCup(ctx, center + cupX, center + cupY, cupHalfW, cupHalfH, cupRadius);
+        ctx.globalAlpha = 1;
+        if (fraction > 0) {
+            ctx.strokeStyle = root.headbandAccent;
+            ctx.beginPath();
+            ctx.moveTo(2.5, 14);
+            ctx.lineTo(2.5, 12);
+            ctx.arc(12, 12, 9.5, Math.PI, Math.PI * (1 + fraction));
+            if (fraction === 1) {
+                ctx.lineTo(21.5, 14);
+            }
+            ctx.stroke();
+        }
+        ctx.fillStyle = root.headbandInk;
+        root.paintCup(ctx, 4.25, 16.75, 3.25, 4.75, 2.5);
+        root.paintCup(ctx, 19.75, 16.75, 3.25, 4.75, 2.5);
+        ctx.restore();
     }
 
     compactRepresentation: Item {
@@ -159,25 +137,32 @@ PlasmoidItem {
             anchors.verticalCenter: parent.verticalCenter
             width: implicitWidth
             height: implicitHeight
-            spacing: root.showDial ? Math.max(2, Math.round(Kirigami.Units.smallSpacing / 2)) : 0
+            spacing: root.showHeadband ? Math.max(2, Math.round(Kirigami.Units.smallSpacing / 2)) : 0
 
             Canvas {
-                id: dial
-                visible: root.showDial
-                Layout.preferredWidth: root.dialSize
-                Layout.preferredHeight: root.dialSize
+                id: headband
+                visible: root.showHeadband
+                Layout.preferredWidth: root.headbandSize
+                Layout.preferredHeight: root.headbandSize
                 antialiasing: true
                 onPaint: {
                     const ctx = getContext("2d");
-                    root.paintDial(ctx);
+                    root.paintHeadband(ctx);
                 }
+                Connections {
+                    target: root
+                    function onPercentChanged() { headband.requestPaint(); }
+                    function onHeadbandInkChanged() { headband.requestPaint(); }
+                    function onHeadbandAccentChanged() { headband.requestPaint(); }
+                }
+                onVisibleChanged: if (visible) requestPaint()
                 onWidthChanged: requestPaint()
                 onHeightChanged: requestPaint()
             }
 
             PlasmaComponents3.Label {
                 id: label
-                visible: root.showCompact && !root.showDial
+                visible: root.showCompact && !root.showHeadband
                 Layout.alignment: Qt.AlignVCenter
                 text: root.compactText
                 color: root.widgetTextColor
@@ -238,7 +223,7 @@ PlasmoidItem {
                         value = parsed;
                     }
                 } else if (key === "icon_style") {
-                    root.iconStyle = text === "headset" ? "headset" : "digits";
+                    root.iconStyle = ["headband", "headset", "headset-dial", "dial"].includes(text.toLowerCase()) ? "headband" : "digits";
                 } else if (key === "icon_color") {
                     root.iconColor = (text === "light" || text === "dark") ? text : "color";
                 }

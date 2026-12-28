@@ -25,8 +25,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/tray-icon.png" width="640" alt="Headphone dial and compact digit tray icons in colour and monochrome">
-  <br><sub>Headphone dial and compact Digits · colour follows battery · light and dark monochrome</sub>
+  <img src="docs/tray-icon.png" width="336" alt="Headband and compact digit tray icons in colour and monochrome">
+  <br><sub>Headband and compact Digits · colour follows battery · light and dark monochrome</sub>
 </p>
 
 GSP 370 Tray is a small native Rust app for Linux. It talks directly to the
@@ -40,14 +40,14 @@ server or separate daemon needed.
 - **Sidetone from the tray** — turn sidetone off or pick a level in 10 % steps,
   scroll over the icon, or set it from a script with `--set-sidetone`.
   Optionally restore the saved level on reconnect.
-- **Two tray icon styles** — compact **Digits**, or a **Headphone dial** with a
-  battery ring. Both offer light and dark monochrome palettes; the dial can
-  also follow the battery level in colour.
+- **Two tray icon styles** — compact **Digits**, or a **Headband** that
+  fills from left to right. Both offer light and dark monochrome palettes.
+  The headband can also follow the battery level in colour.
 - **Low-battery alerts** — configurable desktop notifications at 20 %, 10 % and 5 % by default.
 - **Battery history** — optional [local CSV log](docs/usage.md#battery-history).
 - **Waybar** — [JSON output and a sample module](docs/usage.md#json-and-waybar).
 - **Start at login** — works for normal installs, AppImage and Flatpak.
-- **Optional KDE Plasma 6 widget** — battery text or a headphone dial, following
+- **Optional KDE Plasma 6 widget** — battery text or a headband gauge, following
   your tray icon style and palette.
 - **Scriptable CLI** — `--battery`, `--probe`, `--status` and `--set-sidetone`.
 
@@ -89,8 +89,8 @@ after installing.
 3. **Open the tray icon.** The menu shows battery status, sidetone steps,
    refresh, low-battery alerts, start-at-login, **Tray icon** and quit.
 4. **Optional:** add the **GSP 370 Battery** widget from the KDE Plasma panel's
-   edit mode. It follows the **Tray icon** settings: choose **Headphone dial**
-   there to show the dial instead of the battery text. The widget is not
+   edit mode. It follows the **Tray icon** settings: choose **Headband**
+   there to show the headband instead of the battery text. The widget is not
    included in the AppImage or Flatpak bundle.
 
 ```bash
@@ -106,20 +106,21 @@ gsp370-tray --set-sidetone 30  # 0 = off, 100 = maximum
 Pick **Tray icon** in the menu. The submenu has a style group and, directly
 below it, the colour palettes available for that style.
 
-- **Headphone dial** — a headphone glyph inside a battery progress ring. In
-  **Colour (follows battery)** mode the ring is green normally, amber at
-  21–40 %, orange at 11–20 % and red at 10 % or less. At larger sizes the
-  percentage is also drawn below the glyph.
+- **Headband** — the arch fills from left to right as charge increases. In
+  **Colour (follows battery)** mode the arch is green normally, amber at
+  21–40 %, orange at 11–20 % and red at 10 % or less. At 48 px and above the
+  percentage appears below the ear cups.
 - **Digits** — the compact percentage icon. At 16–24 px the digits fill the
   icon; at 32 px and larger they sit inside a battery ring.
 
 **Digits** has no colour accent, so its menu offers only **Light monochrome
 (dark panels)** and **Dark monochrome (light panels)**. Choosing it converts an
 existing colour palette to the monochrome mode that matches your panel.
-Choosing **Headphone dial** from **Digits** selects **Colour (follows
+Choosing **Headband** from **Digits** selects **Colour (follows
 battery)** automatically, ready for the next time you open the menu. The tray
 host closes the menu after any selection, so reopen it to switch palettes.
 
+Existing Headphone dial settings automatically select Headband.
 The style and colour choices are saved as `icon_style` and `icon_color` in the
 config file, and the optional Plasma widget follows the same settings.
 
@@ -128,11 +129,6 @@ config file, and the optional Plasma widget follows the same settings.
 <p align="center">
   <img src="docs/screenshots/tray-menu.png" width="380" alt="Tray menu showing battery, sidetone, low-battery alerts, start at login and the Tray icon submenu">
   <br><sub>Battery, sidetone, alerts and the <strong>Tray icon</strong> submenu.</sub>
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/plasma-widget.png" width="600" alt="KDE Plasma panel showing the optional battery widget as a headphone dial next to the clock">
-  <br><sub>Optional KDE Plasma 6 panel widget — the headphone dial replaces the text, following the tray icon settings.</sub>
 </p>
 
 ## Common questions

@@ -26,7 +26,7 @@ Click the tray icon to open the menu. It contains:
 | **Refresh now** | Forces an immediate status probe. |
 | **Low battery alerts** | Enables or disables the configured notifications. |
 | **Start at login** | Creates or removes an XDG autostart entry for the normal binary, the AppImage or `flatpak run`. |
-| **Tray icon** | Submenu for the icon style (**Digits**, **Headphone dial**) and colour. **Colour (follows battery)** is offered for **Headphone dial**; both styles offer **Light monochrome (dark panels)** and **Dark monochrome (light panels)**. |
+| **Tray icon** | Submenu for the icon style (**Digits**, **Headband**) and colour. **Colour (follows battery)** is offered for **Headband**; both styles offer **Light monochrome (dark panels)** and **Dark monochrome (light panels)**. |
 | **Quit** | Stops the tray. |
 
 On hosts that forward scroll events, scroll vertically over the connected
@@ -50,35 +50,32 @@ Inside the **Tray icon** submenu, the style group switches between two looks:
 - **Digits** (the default) shows the battery percentage. At 16–24 px the
   digits fill the icon on a transparent background; at 32 px and larger they
   sit inside a battery progress ring.
-- **Headphone dial** puts a headphone glyph inside the battery progress ring.
+- **Headband** uses the arch between the ear cups as the battery gauge.
   At 48 px and larger the percentage is drawn below the glyph with a `%`
-  sign; at smaller sizes the ring and glyph are used and the tooltip carries
-  the percentage.
+  sign. At smaller sizes the tooltip shows the exact percentage.
 
-Switching from **Digits** to **Headphone dial** selects **Colour (follows
+Switching from **Digits** to **Headband** selects **Colour (follows
 battery)** automatically. The tray host closes the menu after any selection, so
 reopen the menu to see the colour choice.
 
 The colour group in the same submenu offers the palettes that fit the selected
-style. **Colour (follows battery)** is available only for **Headphone dial**;
+style. **Colour (follows battery)** is available only for **Headband**;
 **Digits** always uses one of the two monochrome modes:
 
 - **Colour (follows battery)** (the default) adapts its text to light and dark
-  panels. The headphone glyph and ring use the state colour: green for a normal
-  charge,
-  amber at 21–40 %, orange at 11–20 %, red at 10 % or less, and muted grey
+  panels. The filled arch is green above 40 %, amber at 21–40 %, orange at 11–20 %, red at 10 % or less, and muted grey
   while the headset is off or disconnected.
 - **Light monochrome (dark panels)** uses white ink and ignores the status
   colours, which suits dark panels.
 - **Dark monochrome (light panels)** uses near-black ink and ignores the
   status colours, which suits light panels.
 
-The monochrome modes still show battery progress: the filled part of the ring
+The monochrome modes still show battery progress: the filled part of the gauge
 is opaque while the remainder and disabled state are translucent. The style
 and colour choices are saved as `icon_style` and `icon_color` in the config
 file. If an existing config has `icon_color=color` while `icon_style=digits`,
 the tray converts it to the monochrome mode that matches the current panel.
-Switching from `digits` to `headset` selects `icon_color=color`.
+Switching from `digits` to `headband` selects `icon_color=color`.
 
 ## Low-battery notifications
 
@@ -291,8 +288,8 @@ icon_color=light
 | `restore_sidetone` | `0` | Enable with `1`, `true` or `yes`, or use the tray checkbox. |
 | `history` | `0` | Enable local history with `1`, `true` or `yes`. |
 | `poll_*` | See above | Seconds between probes for each state, from 1 to 3600. The internal unknown state defaults to 5 seconds. |
-| `icon_style` | `digits` | `digits` or `headset` (aliases `digit`, `dial` and `headset-dial` are accepted). Unknown values are ignored. |
-| `icon_color` | `color` | `color`, `light` or `dark` (aliases `colour`, `white` and `black` are accepted). `color` is only used with `icon_style=headset`; with `digits` it is converted to the `light` or `dark` mode matching the panel. `light` is for dark panels and `dark` is for light panels. Unknown values are ignored. |
+| `icon_style` | `digits` | `digits` or `headband` (older settings `digit`, `headset`, `dial` and `headset-dial` still work). Unknown values are ignored. |
+| `icon_color` | `color` | `color`, `light` or `dark` (aliases `colour`, `white` and `black` are accepted). `color` is only used with `icon_style=headband`; with `digits` it is converted to the `light` or `dark` mode matching the panel. `light` is for dark panels and `dark` is for light panels. Unknown values are ignored. |
 
 The tray watches udev for serial device arrival and removal. Polling still
 works when a sandbox blocks these events. The status cache expires after
@@ -353,8 +350,8 @@ reading it directly. Do not edit the file while the tray is running.
 ## KDE Plasma widget
 
 The package includes the optional **GSP 370 Battery** widget for KDE Plasma 6.
-It displays the battery as normal panel text (`84%`), or as a headphone dial
-instead of the text when the tray's **Tray icon** style is **Headphone dial**.
+It displays the battery as normal panel text (`84%`), or as a headband gauge
+instead of the text when the tray's **Tray icon** style is **Headband**.
 
 To add it:
 
@@ -369,8 +366,7 @@ The widget:
 - shows `!` for a missing dongle, permission failure or connection error;
 - refreshes immediately when clicked;
 - follows the tray's **Tray icon** style and colour palette; **Digits** shows
-  text only, while **Headphone dial** replaces the text with the dial (the
-  tooltip still shows the percentage);
+  text only, while **Headband** shows the gauge with the percentage in the tooltip;
 - follows the KDE panel's light/dark background in the default colour mode.
 
 To change the look, choose a style and palette in the tray's **Tray icon**

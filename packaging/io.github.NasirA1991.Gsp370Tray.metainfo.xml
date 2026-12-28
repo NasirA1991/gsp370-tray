@@ -14,7 +14,7 @@
     <ul>
       <li>Live battery percentage with low-battery notifications</li>
       <li>Sidetone volume control from the tray menu</li>
-      <li>Compact digits or a headphone dial, in colour or monochrome</li>
+      <li>Compact digits or a headband gauge, in colour or monochrome</li>
       <li>An optional Plasma widget that follows the tray icon style</li>
       <li>No background daemon or extra runtime dependencies</li>
     </ul>
@@ -35,10 +35,6 @@
     <screenshot type="default">
       <caption>The tray menu with battery status, sidetone and tray icon options</caption>
       <image>https://raw.githubusercontent.com/NasirA1991/gsp370-tray/main/docs/screenshots/tray-menu.png</image>
-    </screenshot>
-    <screenshot>
-      <caption>The optional Plasma widget with the headphone dial</caption>
-      <image>https://raw.githubusercontent.com/NasirA1991/gsp370-tray/main/docs/screenshots/plasma-widget.png</image>
     </screenshot>
   </screenshots>
   <releases>

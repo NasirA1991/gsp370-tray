@@ -193,7 +193,7 @@ mod tests {
     fn parses_icon_style_and_keeps_default_for_unknown_values() {
         assert_eq!(
             parse_config("icon_style=headset\n").icon_style,
-            IconStyle::Headset
+            IconStyle::Headband
         );
         assert_eq!(
             parse_config("icon_style=digits\n").icon_style,

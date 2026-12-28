@@ -3,7 +3,7 @@
     "KPlugin": {
         "Id": "org.nasir.gsp370battery",
         "Name": "GSP 370 Battery",
-        "Description": "Shows the Sennheiser/EPOS GSP 370 battery percentage as panel text",
+        "Description": "Shows the Sennheiser/EPOS GSP 370 battery percentage as panel text or a headband gauge",
         "Icon": "audio-headset",
         "Authors": [
             {
@@ -12,7 +12,7 @@
             }
         ],
         "License": "MIT",
-        "Version": "1.0.3",
+        "Version": "1.0.4",
         "Category": "System Information",
         "Website": "https://github.com/NasirA1991/gsp370-tray",
         "BugReportUrl": "https://github.com/NasirA1991/gsp370-tray/issues"
