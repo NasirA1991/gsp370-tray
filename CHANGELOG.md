@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.4.0 — unreleased
+## 2.4.0 — 2026-12-28
 
 - Replace Headphone dial with **Headband** in the tray and Plasma widget.
   The arch shows the charge level and large tray icons retain the percentage.
