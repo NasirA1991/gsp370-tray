@@ -55,6 +55,12 @@ jobs:
         working-directory: rust
         run: python3 ../tests/e2e_pty.py ./target/debug/gsp370-tray
 
+      - name: Simulated tray session
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-dbus python3-gi libglib2.0-bin dbus-daemon
+          dbus-run-session -- /usr/bin/python3 tests/tray_session.py ./rust/target/debug/gsp370-tray
+
   msrv:
     runs-on: ubuntu-latest
     steps:

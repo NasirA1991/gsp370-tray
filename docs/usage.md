@@ -21,12 +21,19 @@ Click the tray icon to open the menu. It contains:
 |---|---|
 | Status line | Current headset state and battery percentage. |
 | **Sidetone** | `Off` or 10–100 % in 10 % steps. Enabled only while the headset is connected. |
+| **Restore sidetone on reconnect** | Apply the saved tray level on the first connection after starting the tray and after a detected disconnect. Off by default. |
 | **Fix device permissions…** | Shown only when the serial node is denied. Installs the udev rule through `pkexec`, or explains the manual commands when the rule is already present, `pkexec` is unavailable or the app runs in a Flatpak. |
 | **Refresh now** | Forces an immediate status probe. |
-| **Low battery alerts** | Enables or disables the 20 %, 10 % and 5 % notifications. |
+| **Low battery alerts** | Enables or disables the configured notifications. |
 | **Start at login** | Creates or removes an XDG autostart entry for the normal binary, the AppImage or `flatpak run`. |
 | **Tray icon** | Submenu for the icon style (**Digits**, **Headphone dial**) and colour. **Colour (follows battery)** is offered for **Headphone dial**; both styles offer **Light monochrome (dark panels)** and **Dark monochrome (light panels)**. |
 | **Quit** | Stops the tray. |
+
+On hosts that forward scroll events, scroll vertically over the connected
+tray icon to change sidetone in 10 % steps. The tray groups rapid scrolls
+and saves the new level after the headset accepts it. Restoration uses this
+saved value, including Off. A one-shot CLI change lasts until the next
+restore or manual adjustment.
 
 The tooltip shows the same status, the last sidetone value saved from the menu,
 and the serial device path when connected.
@@ -76,9 +83,10 @@ Switching from `digits` to `headset` selects `icon_color=color`.
 ## Low-battery notifications
 
 When alerts are enabled, the tray sends a desktop notification the first time
-the battery crosses 20 %, 10 % and 5 %. It does not repeat the same threshold
-until the battery has recovered above 25 % or risen by more than two percentage
-points. The tray calls the desktop notification service directly through the
+the battery reaches a configured threshold (20 %, 10 % and 5 % by default).
+If the first reading is 4 %, only the critical warning appears. Alerts reset
+when the battery exceeds the highest threshold by more than five points or
+rises by more than two points in a single reading. The tray calls the desktop notification service directly through the
 D-Bus `org.freedesktop.Notifications` interface and falls back to `notify-send`
 from `libnotify` if D-Bus fails. If neither is available, the tray continues
 to work without notifications.
@@ -98,12 +106,15 @@ Options:
   -b, --battery              print battery percentage and exit
   -p, --probe                print device, link and battery status
       --status               machine-readable cached/probed status
+      --json                 format --status as JSON
+      --history              print saved battery changes (CSV)
   -s, --set-sidetone <0-100> set sidetone and exit (0 = off)
   -d, --device <path>        override serial device (CLI or tray)
   -h, --help                 show this help
   -v, --version              show version
 ```
 
+Choose one action per invocation. Conflicting actions exit 1 before opening the device.
 Both `--device <path>` and `--device=<path>` are accepted.
 `--set-sidetone=<value>` is accepted as well.
 
@@ -171,8 +182,37 @@ The exit codes are stable for scripting:
 | `no-dongle`, `permission`, `error` | 1 |
 
 A fresh cache is reused for up to 90 seconds. After that, `--status` performs
-one probe. `--status --device` always uses the supplied device and bypasses the
-cache.
+one probe. Both `--device` and a nonempty `GSP370_TTY` bypass the cache.
+
+### JSON and Waybar
+
+`gsp370-tray --status --json` keeps the same exit codes. Unavailable fields
+are JSON `null`. A connected headset produces a single line like this.
+
+```json
+{"state":"on","battery":87,"device":"/dev/ttyACM0"}
+```
+
+For Waybar, install `jq` and ensure `gsp370-tray` is on the panel's PATH.
+From the repository root, install the [helper](../examples/waybar/gsp370.sh).
+
+```sh
+install -Dm755 examples/waybar/gsp370.sh ~/.config/waybar/gsp370.sh
+```
+
+Merge [the example module](../examples/waybar/config.json) into your Waybar
+configuration, append `custom/gsp370` to your existing module list and reload
+Waybar. Style low readings with `#custom-gsp370.low` in the Waybar stylesheet.
+
+### Battery history
+
+Set `history=1` while the tray is stopped and restart it. The tray records
+the first connected reading of each session and subsequent percentage changes.
+Run `gsp370-tray --history` to export the most recent 1,024 entries as CSV
+with columns `unix_seconds,battery`. An empty history prints only the header.
+The file is `$XDG_STATE_HOME/gsp370-tray/history.csv`, normally
+`~/.local/state/gsp370-tray/history.csv`. Setting `history=0` stops recording.
+Delete the file while the tray is stopped to erase previous readings.
 
 ### `--set-sidetone`
 
@@ -231,6 +271,14 @@ or `~/.config/gsp370-tray/config` if `XDG_CONFIG_HOME` is unset. It is a small
 # gsp370-tray config v1
 sidetone=50
 alerts=1
+thresholds=20,10,5
+restore_sidetone=0
+history=0
+poll_connected=60
+poll_off=20
+poll_no_dongle=15
+poll_permission=60
+poll_error=30
 icon_style=digits
 icon_color=light
 ```
@@ -239,8 +287,16 @@ icon_color=light
 |---|---:|---|
 | `sidetone` | `50` | Last sidetone percentage saved by the tray menu. Values 101–255 are clamped to 100; other out-of-range values are ignored. |
 | `alerts` | `1` | `0`, `false` or `no` disables low-battery notifications; any other value enables them. |
+| `thresholds` | `20,10,5` | One to eight distinct percentages from 0 to 100, comma separated. The lowest triggers the critical warning. |
+| `restore_sidetone` | `0` | Enable with `1`, `true` or `yes`, or use the tray checkbox. |
+| `history` | `0` | Enable local history with `1`, `true` or `yes`. |
+| `poll_*` | See above | Seconds between probes for each state, from 1 to 3600. The internal unknown state defaults to 5 seconds. |
 | `icon_style` | `digits` | `digits` or `headset` (aliases `digit`, `dial` and `headset-dial` are accepted). Unknown values are ignored. |
 | `icon_color` | `color` | `color`, `light` or `dark` (aliases `colour`, `white` and `black` are accepted). `color` is only used with `icon_style=headset`; with `digits` it is converted to the `light` or `dark` mode matching the panel. `light` is for dark panels and `dark` is for light panels. Unknown values are ignored. |
+
+The tray watches udev for serial device arrival and removal. Polling still
+works when a sandbox blocks these events. The status cache expires after
+90 seconds, so longer intervals can cause extra probes by status clients.
 
 Unknown keys and lines without `=` are ignored. Invalid numeric values are
 ignored. The file is written atomically when a setting changes. You can edit it

@@ -11,6 +11,7 @@ CLI's exit codes.  Run it after building:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import pty
 import select
@@ -204,8 +205,7 @@ def test_status_cache(binary: str) -> None:
             handle.write("version=1\nstate=on\nbattery=87\ndevice=/dev/ttyACM0\n")
         env = os.environ.copy()
         env["GSP370_STATE_DIR"] = state_dir
-        # A fresh cache must be used without touching this device.
-        env["GSP370_TTY"] = "/dev/definitely-not-a-dongle"
+        env.pop("GSP370_TTY", None)
         proc = subprocess.run(
             [binary, "--status"],
             stdout=subprocess.PIPE,
@@ -222,7 +222,17 @@ def test_status_cache(binary: str) -> None:
         ], repr(proc.stdout)
 
 
+        result = subprocess.run([binary, "--status", "--json"], env=env,
+                                capture_output=True, check=True, timeout=10)
+        assert json.loads(result.stdout) == dict(state="on", battery=87, device="/dev/ttyACM0")
+
+
 def test_status_fallback(binary: str) -> None:
+    for fresh in (True, False):
+        check_override(binary, fresh)
+
+
+def check_override(binary: str, fresh: bool) -> None:
     dongle = FakeDongle()
     try:
         with tempfile.TemporaryDirectory() as state_dir:
@@ -230,7 +240,8 @@ def test_status_fallback(binary: str) -> None:
             with open(status_path, "w", encoding="utf-8") as handle:
                 handle.write("version=1\nstate=on\nbattery=99\n")
             old = time.time() - 300
-            os.utime(status_path, (old, old))
+            if not fresh:
+                os.utime(status_path, (old, old))
 
             env = os.environ.copy()
             env["GSP370_STATE_DIR"] = state_dir
@@ -257,6 +268,45 @@ def test_status_fallback(binary: str) -> None:
         dongle.close()
 
 
+def test_concurrent_commands(binary: str) -> None:
+    d = FakeDongle()
+    try:
+        def start():
+            return subprocess.Popen([binary, "--battery", "-d", d.path],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        first = start()
+        assert d.next_command() == (0x9C, b"")
+        second = start()
+        assert not select.select([d.master], [], [], 0.4)[0], "second command interleaved"
+        d.reply(0x9C, 0, bytes([78]))
+        assert first.communicate(timeout=5) == (b"78\n", b"")
+        assert d.next_command() == (0x9C, b"")
+        d.reply(0x9C, 0, bytes([77]))
+        assert second.communicate(timeout=5) == (b"77\n", b"")
+    finally:
+        d.close()
+
+
+def test_json_off(binary: str) -> None:
+    d = FakeDongle()
+    try:
+        proc = subprocess.Popen([binary, "--status", "--json", "-d", d.path],
+                                stdout=subprocess.PIPE)
+        d.reply(d.next_command()[0], 0x0C)
+        out, _ = proc.communicate(timeout=5)
+        assert proc.returncode == 2
+        assert json.loads(out) == dict(state="off", battery=None, device=None)
+    finally:
+        d.close()
+
+
+def test_conflicts(binary: str) -> None:
+    for args in (["--battery", "-s", "50"], ["--json"], ["--device", "-p"],
+                 ["--probe", "--status"], ["--device="]):
+        proc = subprocess.run([binary, *args], capture_output=True, timeout=5)
+        assert proc.returncode == 1 and not proc.stdout and proc.stderr
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", nargs="?", default="./rust/target/release/gsp370-tray")
@@ -267,6 +317,9 @@ def main() -> int:
         test_headset_off,
         test_sidetone,
         test_sidetone_off,
+        test_concurrent_commands,
+        test_json_off,
+        test_conflicts,
         test_status_cache,
         test_status_fallback,
         test_help_lists_status,

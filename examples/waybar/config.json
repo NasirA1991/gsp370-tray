@@ -1,0 +1,8 @@
+{
+  "modules-right": ["custom/gsp370"],
+  "custom/gsp370": {
+    "exec": "$HOME/.config/waybar/gsp370.sh",
+    "return-type": "json",
+    "interval": 30
+  }
+}

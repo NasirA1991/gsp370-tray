@@ -8,7 +8,11 @@ no network service and no public library API.
 
 | Path | Responsibility |
 |---|---|
-| `rust/src/main.rs` | CLI parsing, tray menu, configuration, autostart, notifications, serial worker and status cache updates |
+| `rust/src/main.rs` | Startup, single-instance lock and probe results |
+| `rust/src/cli.rs`, `config.rs` | Argument parsing, output and saved settings |
+| `rust/src/tray.rs`, `hotplug.rs` | Tray menu, serial worker, cache updates and udev events |
+| `rust/src/history.rs`, `notifications.rs` | Battery history and alerts |
+| `rust/src/autostart.rs`, `permissions.rs` | Desktop integration and device permissions |
 | `rust/src/serial.rs` | USB tty discovery, `/dev` path validation, termios setup and device commands |
 | `rust/src/protocol.rs` | Frame constants, command construction, reply parser and sidetone mapping |
 | `rust/src/status.rs` | Runtime state directory, status cache, atomic writes and single-instance lock path |
@@ -20,7 +24,7 @@ no network service and no public library API.
 
 ## Runtime model
 
-With no CLI action, the process has three cooperating parts:
+With no CLI action, the process has four cooperating parts:
 
 1. **StatusNotifierItem service.** `ksni` publishes the tray icon and menu over
    D-Bus. The main thread parks after starting the service.
@@ -29,6 +33,9 @@ With no CLI action, the process has three cooperating parts:
 3. **Status cache.** A small file under the per-user runtime directory lets
    the Plasma widget and `--status` read the last result without opening the
    serial port concurrently.
+4. **Hotplug listener.** When available, a netlink socket receives processed
+   udev events on group 2. Adding or removing a ttyACM device queues a refresh.
+   The worker still checks the USB identity during automatic discovery.
 
 ```text
  tray menu ──Command──┐
@@ -52,8 +59,9 @@ contend with the worker.
 Tray mode takes an exclusive `flock` on `tray.lock` inside the state directory.
 A second tray process exits successfully without creating another icon. CLI
 actions (`--battery`, `--probe`, `--status`, `--set-sidetone`) do not take the
-tray lock. They can run while the tray is active, but direct device commands
-may briefly contend with its polling.
+tray lock. Each direct operation takes an exclusive advisory lock on the device
+before configuring or flushing it. The lock spans both sidetone commands and
+is released on close. A competing operation waits up to four seconds.
 
 ### Commands and polling
 
@@ -69,7 +77,7 @@ The tray menu communicates with the serial worker through a
   switching from `digits` to `headset` selects `icon_color=color`.
 
 The worker sleeps until the next poll or a command. Poll intervals depend on
-the last state:
+the last state. These are the configurable defaults.
 
 | State | Interval |
 |---|---:|
@@ -134,7 +142,7 @@ than 90 seconds are ignored. Writes go through a private temporary file and
 the same atomic-write helper.
 
 The tray writes the cache after each probe. `--status` reads a fresh entry and
-otherwise probes; `--status --device` always bypasses the cache because an
+otherwise probes; `--device` or a nonempty `GSP370_TTY` bypasses the cache because an
 explicit device may differ from the cached one.
 
 ## Icons and theme

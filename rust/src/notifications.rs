@@ -1,0 +1,118 @@
+use std::process::Command as ProcessCommand;
+
+fn notify_dbus(title: &str, body: &str) -> bool {
+    use std::collections::HashMap;
+    use zbus::zvariant::Value;
+
+    let Ok(connection) = zbus::blocking::Connection::session() else {
+        return false;
+    };
+    let Ok(proxy) = zbus::blocking::Proxy::new(
+        &connection,
+        "org.freedesktop.Notifications",
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications",
+    ) else {
+        return false;
+    };
+    let actions: Vec<&str> = Vec::new();
+    let hints: HashMap<&str, Value<'_>> = HashMap::new();
+    let call: Result<u32, _> = proxy.call(
+        "Notify",
+        &(
+            "GSP 370 Tray",
+            0u32,
+            "gsp370-tray",
+            title,
+            body,
+            actions,
+            hints,
+            -1i32,
+        ),
+    );
+    call.is_ok()
+}
+
+pub(crate) fn notify(title: &str, body: &str) {
+    if notify_dbus(title, body) {
+        return;
+    }
+    let _ = ProcessCommand::new("notify-send")
+        .args([
+            "-a",
+            "GSP 370 Tray",
+            "-i",
+            "gsp370-tray",
+            "-u",
+            "normal",
+            title,
+            body,
+        ])
+        .status();
+}
+
+pub(crate) fn reset_low_notifications(
+    thresholds: &[u8],
+    battery: u8,
+    previous: Option<u8>,
+    low_notified: &mut u8,
+) {
+    if battery > thresholds[0].saturating_add(5)
+        || previous.is_some_and(|last| battery > last.saturating_add(2))
+    {
+        *low_notified = 0;
+    }
+}
+
+pub(crate) fn take_low_notification(
+    thresholds: &[u8],
+    battery: u8,
+    low_notified: &mut u8,
+) -> Option<u8> {
+    let mut urgent = None;
+    for (index, &threshold) in thresholds.iter().enumerate() {
+        let bit = 1 << index;
+        if battery <= threshold && *low_notified & bit == 0 {
+            *low_notified |= bit;
+            urgent = Some(threshold);
+        }
+    }
+    urgent
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn low_battery_notifications_are_edge_triggered_and_reset() {
+        let mut bits = 0u8;
+        reset_low_notifications(&[20, 10, 5], 50, None, &mut bits);
+        assert_eq!(bits, 0);
+        assert_eq!(take_low_notification(&[20, 10, 5], 25, &mut bits), None);
+        assert_eq!(take_low_notification(&[20, 10, 5], 19, &mut bits), Some(20));
+        assert_eq!(bits, 1);
+        assert_eq!(take_low_notification(&[20, 10, 5], 19, &mut bits), None);
+        assert_eq!(take_low_notification(&[20, 10, 5], 9, &mut bits), Some(10));
+        assert_eq!(bits, 3);
+        assert_eq!(take_low_notification(&[20, 10, 5], 4, &mut bits), Some(5));
+        assert_eq!(bits, 7);
+        assert_eq!(take_low_notification(&[20, 10, 5], 4, &mut bits), None);
+
+        reset_low_notifications(&[20, 10, 5], 30, Some(4), &mut bits);
+        assert_eq!(bits, 0);
+        assert_eq!(take_low_notification(&[20, 10, 5], 19, &mut bits), Some(20));
+
+        reset_low_notifications(&[20, 10, 5], 22, Some(20), &mut bits);
+        assert_eq!(bits, 1);
+        reset_low_notifications(&[20, 10, 5], 23, Some(20), &mut bits);
+        assert_eq!(bits, 0);
+    }
+
+    #[test]
+    fn starts_critical() {
+        let mut bits = 0;
+        assert_eq!(take_low_notification(&[20, 10, 5], 4, &mut bits), Some(5));
+        assert_eq!(take_low_notification(&[20, 10, 5], 4, &mut bits), None);
+        assert_eq!(take_low_notification(&[40, 15], 12, &mut 0), Some(15));
+    }
+}

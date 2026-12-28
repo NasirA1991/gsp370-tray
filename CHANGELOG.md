@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.4.0 — unreleased
+
+- Refresh on udev hotplug events and configure polling intervals and battery alerts.
+- Adjust sidetone by scrolling and optionally restore the tray level on reconnect.
+- Add JSON status, a Waybar example and optional local battery history with CSV export.
+- Serialize serial transactions, honour device overrides, reject conflicting actions
+  and issue one warning when a reading crosses several thresholds.
+- Show a notification when preferences cannot be saved.
+- Split the tray, CLI and desktop integration into modules and add simulated
+  D-Bus and serial regression tests.
+
 ## 2.3.0 — 2026-12-26
 
 ### Added

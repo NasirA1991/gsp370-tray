@@ -38,11 +38,14 @@ server or separate daemon needed.
 - **Battery at a glance** — battery percentage in the tray icon and tooltip,
   with automatic reconnection when the headset is switched back on.
 - **Sidetone from the tray** — turn sidetone off or pick a level in 10 % steps,
-  or set it from a script with `--set-sidetone`.
+  scroll over the icon, or set it from a script with `--set-sidetone`.
+  Optionally restore the saved level on reconnect.
 - **Two tray icon styles** — compact **Digits**, or a **Headphone dial** with a
   battery ring. Both offer light and dark monochrome palettes; the dial can
   also follow the battery level in colour.
-- **Low-battery alerts** — desktop notifications at 20 %, 10 % and 5 %.
+- **Low-battery alerts** — configurable desktop notifications at 20 %, 10 % and 5 % by default.
+- **Battery history** — optional [local CSV log](docs/usage.md#battery-history).
+- **Waybar** — [JSON output and a sample module](docs/usage.md#json-and-waybar).
 - **Start at login** — works for normal installs, AppImage and Flatpak.
 - **Optional KDE Plasma 6 widget** — battery text or a headphone dial, following
   your tray icon style and palette.
@@ -93,6 +96,8 @@ after installing.
 ```bash
 gsp370-tray --battery          # print the battery percentage
 gsp370-tray --status           # cached status, with a probe fallback
+gsp370-tray --status --json    # JSON for scripts and panels
+gsp370-tray --history          # export recorded changes as CSV
 gsp370-tray --set-sidetone 30  # 0 = off, 100 = maximum
 ```
 

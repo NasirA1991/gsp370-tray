@@ -87,7 +87,11 @@ fn find_port() -> Option<String> {
 fn validate_device_path(path: &str) -> Result<PathBuf, Error> {
     let canonical = fs::canonicalize(path).map_err(|error| {
         Error::new(
-            ErrorCode::OpenFailed,
+            if error.kind() == io::ErrorKind::NotFound {
+                ErrorCode::NoDevice
+            } else {
+                ErrorCode::OpenFailed
+            },
             format!("Cannot resolve device path {path}: {error}"),
         )
     })?;
@@ -124,6 +128,29 @@ fn open_path(path: &str) -> Result<Device, Error> {
     }
 
     let file = unsafe { File::from_raw_fd(fd) };
+
+    // Lock the open device before changing termios or flushing input.
+    // Closing the file releases the lock after the entire command sequence.
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let err = io::Error::last_os_error();
+        if !matches!(
+            err.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+        ) {
+            return Err(Error::new(
+                ErrorCode::OpenFailed,
+                format!("Cannot lock {path}: {err}"),
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err(Error::new(
+                ErrorCode::Timeout,
+                format!("Device busy: {path}"),
+            ));
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 
     let mut term: libc::termios = unsafe { std::mem::zeroed() };
     if unsafe { libc::tcgetattr(fd, &mut term) } != 0 {
