@@ -88,7 +88,8 @@ pub fn write(state: &str, battery: Option<u8>, device: Option<&str>) -> io::Resu
     if let Some(device) = device.filter(|value| !value.is_empty()) {
         body.push_str(&format!("device={device}\n"));
     }
-    atomic_write(&path, body.as_bytes())
+    // This short-lived cache only needs atomic visibility, even on disk.
+    replace_file(&path, body.as_bytes(), false)
 }
 
 pub fn read() -> Option<Status> {
@@ -145,6 +146,10 @@ pub fn parse(text: &str) -> Option<Status> {
 /// Write through a private temporary file and rename it into place, so a
 /// crash can never leave a truncated config or status file.
 pub fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
+    replace_file(path, data, true)
+}
+
+fn replace_file(path: &Path, data: &[u8], sync: bool) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "path has no parent directory")
     })?;
@@ -170,7 +175,9 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
         .open(&temp)?;
     let result = (|| {
         file.write_all(data)?;
-        file.sync_all()?;
+        if sync {
+            file.sync_all()?;
+        }
         drop(file);
         fs::rename(&temp, path)
     })();

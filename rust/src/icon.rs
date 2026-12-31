@@ -70,7 +70,7 @@ impl IconColorMode {
 
     /// Ink used by the two monochrome modes. `None` means use the regular
     /// themed palette with battery-dependent accents.
-    fn ink(self) -> Option<[u8; 3]> {
+    pub(crate) fn ink(self) -> Option<[u8; 3]> {
         match self {
             Self::Colour => None,
             Self::Light => Some([255, 255, 255]),
@@ -87,6 +87,8 @@ const SIZES: [i32; 7] = [16, 22, 24, 32, 48, 64, 128];
 // subset is licensed under the SIL Open Font License 1.1; see
 // assets/NotoSans-OFL.txt.
 const FONT_BYTES: &[u8] = include_bytes!("../assets/NotoSans-Medium-digits.ttf");
+static FONT: std::sync::LazyLock<Option<FontRef<'static>>> =
+    std::sync::LazyLock::new(|| FontRef::try_from_slice(FONT_BYTES).ok());
 
 // A crisp one-pixel 5x7 face for the 16 px tray icon.  Antialiased outlines
 // turn into grey mush at that size; these keep the strokes thin and white.
@@ -262,7 +264,7 @@ impl TextMask {
     /// Render a label with an explicit font size and vertical centre. Used by
     /// the headband style, where the percentage sits underneath the headband.
     fn font_mask(size: u32, label: &str, font_size: f32, center_y: f32) -> Option<Self> {
-        let font = FontRef::try_from_slice(FONT_BYTES).ok()?;
+        let font = FONT.as_ref()?;
         // `PxScale` is the line height (ascent + descent), not the em size.
         // Noto Sans Medium's unscaled line height is 1362/1000 em, so expand
         // the requested em size before handing it to ab_glyph.
@@ -345,15 +347,8 @@ const HEADBAND_TEXT_MIN_SIZE: f64 = 48.0;
 /// Work in a 24-unit square, leaving space below the cups for large labels.
 /// Battery progress runs from the left ear to the right along the arch.
 fn headband(x: f64, y: f64, size: f64, text: Option<&TextMask>, paint: &IconPaint) -> [f32; 4] {
-    let mono = paint.color_mode.ink();
     let connected = paint.state == TrayState::Connected;
-    let ink = mono.unwrap_or_else(|| {
-        if connected {
-            paint.text_color
-        } else {
-            accent(paint.state, None)
-        }
-    });
+    let ink = paint.headband_ink;
     let scale = if text.is_some() { size * 0.74 } else { size };
     let dx = (x - size * 0.5) * 24.0 / scale;
     let dy = y * 24.0 / scale - 12.0;
@@ -374,25 +369,11 @@ fn headband(x: f64, y: f64, size: f64, text: Option<&TextMask>, paint: &IconPain
         if !connected {
             return rgba(ink, 0.45);
         }
-        let level = paint.battery.unwrap_or(0).min(100);
-        let angle = std::f64::consts::PI * f64::from(level) / 100.0;
-        let filled = level > 0
-            && (dy.min(0.0).abs().atan2(-dx) <= angle
-                || (dx + radius * angle.cos()).hypot(dy + radius * angle.sin()) <= half);
+        let filled = paint.headband_level > 0
+            && (dy.min(0.0).abs().atan2(-dx) <= paint.headband_angle
+                || (dx + paint.headband_cap_x).hypot(dy + paint.headband_cap_y) <= half);
         if filled {
-            let color = mono.unwrap_or_else(|| {
-                if paint.text_color[0] < 140 {
-                    match level {
-                        0..=10 => [200, 36, 52],
-                        11..=20 => [189, 84, 0],
-                        21..=40 => [150, 104, 0],
-                        _ => [18, 131, 72],
-                    }
-                } else {
-                    accent(paint.state, paint.battery)
-                }
-            });
-            return rgba(color, 1.0);
+            return rgba(paint.headband_fill, 1.0);
         }
         return rgba(ink, 0.32);
     }
@@ -508,6 +489,62 @@ struct IconPaint {
     text_color: [u8; 3],
     style: IconStyle,
     color_mode: IconColorMode,
+    headband_ink: [u8; 3],
+    headband_fill: [u8; 3],
+    headband_level: u8,
+    headband_angle: f64,
+    headband_cap_x: f64,
+    headband_cap_y: f64,
+}
+
+impl IconPaint {
+    fn new(
+        state: TrayState,
+        battery: Option<u8>,
+        text_color: [u8; 3],
+        style: IconStyle,
+        color_mode: IconColorMode,
+    ) -> Self {
+        let mono = color_mode.ink();
+        let connected = state == TrayState::Connected;
+        let headband_ink = mono.unwrap_or_else(|| {
+            if connected {
+                text_color
+            } else {
+                accent(state, None)
+            }
+        });
+        let headband_level = battery.unwrap_or(0).min(100);
+        let headband_angle = std::f64::consts::PI * f64::from(headband_level) / 100.0;
+        let radius = 9.5;
+        let headband_cap_x = radius * headband_angle.cos();
+        let headband_cap_y = radius * headband_angle.sin();
+        let headband_fill = mono.unwrap_or_else(|| {
+            if text_color[0] < 140 {
+                match headband_level {
+                    0..=10 => [200, 36, 52],
+                    11..=20 => [189, 84, 0],
+                    21..=40 => [150, 104, 0],
+                    _ => [18, 131, 72],
+                }
+            } else {
+                accent(state, battery)
+            }
+        });
+        Self {
+            state,
+            battery,
+            text_color,
+            style,
+            color_mode,
+            headband_ink,
+            headband_fill,
+            headband_level,
+            headband_angle,
+            headband_cap_x,
+            headband_cap_y,
+        }
+    }
 }
 
 fn sample(x: f64, y: f64, size: f64, text: Option<&TextMask>, paint: &IconPaint) -> [f32; 4] {
@@ -517,6 +554,7 @@ fn sample(x: f64, y: f64, size: f64, text: Option<&TextMask>, paint: &IconPaint)
         text_color,
         style,
         color_mode,
+        ..
     } = *paint;
     let center = size / 2.0;
     let compact = size <= 24.0;
@@ -606,13 +644,7 @@ fn render(
     style: IconStyle,
     color_mode: IconColorMode,
 ) -> Vec<u8> {
-    let paint = IconPaint {
-        state,
-        battery,
-        text_color,
-        style,
-        color_mode,
-    };
+    let paint = IconPaint::new(state, battery, text_color, style, color_mode);
     let label = if state == TrayState::Connected {
         battery.map(|b| b.min(100).to_string()).unwrap_or_default()
     } else {

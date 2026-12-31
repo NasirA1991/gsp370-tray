@@ -21,13 +21,14 @@ from e2e_pty import FakeDongle
 
 
 class Portal(dbus.service.Object):
-    queried = False
+    queries = 0
     stall_next = False
 
     @dbus.service.method("org.freedesktop.portal.Settings", in_signature="ss", out_signature="v",
                          async_callbacks=("reply", "error"))
     def ReadOne(self, namespace, key, reply, error):
-        self.queried = (namespace, key) == ("org.freedesktop.appearance", "color-scheme")
+        if (namespace, key) == ("org.freedesktop.appearance", "color-scheme"):
+            self.queries += 1
         if self.stall_next:
             self.stall_next = False
             return  # Deliberately withhold one reply without blocking the mock bus.
@@ -38,12 +39,16 @@ class Notifications(dbus.service.Object):
     def __init__(self, bus):
         super().__init__(bus, "/org/freedesktop/Notifications")
         self.messages = []
+        self.pending_reply = None
 
     @dbus.service.method("org.freedesktop.Notifications", in_signature="susssasa{sv}i",
-                         out_signature="u")
-    def Notify(self, app, replaces, icon, title, body, actions, hints, timeout):
+                         out_signature="u", async_callbacks=("reply", "error"))
+    def Notify(self, app, replaces, icon, title, body, actions, hints, timeout, reply, error):
         self.messages.append(str(body))
-        return len(self.messages)
+        if len(self.messages) == 2:
+            self.pending_reply = reply
+        else:
+            reply(len(self.messages))
 
 
 class Watcher(dbus.service.Object):
@@ -90,9 +95,9 @@ def exercise(binary, root):
         d.reply(0xA2)
 
     try:
+        # The first automatic colour lookup must time out before this probe.
         battery(80)
         sidetone(9)
-        # The portal timeout must allow the next probe within the six-second limit.
         battery(80)  # no second restore on a connected poll
         assert not portal.stall_next
         battery(None)
@@ -100,13 +105,18 @@ def exercise(binary, root):
         sidetone(9)
         status = root / "runtime/status"
         deadline = time.monotonic() + 3
-        while "battery=79" not in status.read_text():
+        while "battery=79" not in status.read_text() or notifications.pending_reply is None:
             assert time.monotonic() < deadline
             time.sleep(0.02)
         scroll()
-        sidetone(10)
+        # The worker must start adjusting sidetone before Notify returns.
+        assert d.next_command(1.5) == (0xA0, b"")
+        notifications.pending_reply(2)
+        d.reply(0xA0)
+        assert d.next_command() == (0xA2, bytes([10]))
+        d.reply(0xA2)
         battery(79)
-        assert portal.queried
+        assert portal.queries == 1, portal.queries
         assert len(notifications.messages) == 2, notifications.messages
         assert "80%" in notifications.messages[0] and "79%" in notifications.messages[1]
         assert "sidetone=50\n" in config.read_text()
@@ -123,9 +133,17 @@ def exercise(binary, root):
                               "com.canonical.dbusmenu")
         _, layout = menu.GetLayout(0, 1, ["label"], timeout=3)
         quit_id = next(item[0] for item in layout[2] if item[1].get("label") == "Quit")
+        # Queue a burst during a probe. Only one follow-up may precede Scroll.
+        tray = dbus.Interface(client.get_object(watcher.service, "/StatusNotifierItem"),
+                              "org.kde.StatusNotifierItem")
+        assert d.next_command() == (0x9C, b"")
+        for _ in range(5):
+            tray.SecondaryActivate(0, 0, timeout=2)
+        scroll()
+        d.reply(0x9C, 0, bytes([79]))
+        battery(79)
         # Quit between the two device commands. The tray must finish and save
         # the new level before it closes its connection and removes the cache.
-        scroll()
         assert d.next_command() == (0xA0, b"")
         menu.Event(quit_id, "clicked", dbus.Int32(0, variant_level=1), 0, timeout=3)
         d.reply(0xA0)

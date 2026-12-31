@@ -50,28 +50,46 @@ enum Probe {
 }
 
 fn probe(device_override: Option<&str>) -> Probe {
+    probe_with_restore(device_override, None).0
+}
+
+fn probe_with_restore(
+    device_override: Option<&str>,
+    restore_sidetone: Option<u8>,
+) -> (Probe, Option<serial::Error>) {
     let device = match Device::open(device_override) {
         Ok(device) => device,
         Err(error) => {
-            return match error.code {
+            let probe = match error.code {
                 ErrorCode::NoDevice => Probe::NoDevice(error.message),
                 ErrorCode::PermissionDenied => Probe::Permission(error.message),
                 _ => Probe::Error(error.message),
             };
+            return (probe, None);
         }
     };
 
     match device.battery() {
-        Ok(battery) => Probe::Connected {
-            battery,
-            path: device.path().to_owned(),
-        },
-        Err(error) => match error.code {
-            ErrorCode::HeadsetOff => Probe::Off,
-            ErrorCode::NoDevice => Probe::NoDevice(error.message),
-            ErrorCode::PermissionDenied => Probe::Permission(error.message),
-            _ => Probe::Error(error.message),
-        },
+        Ok(battery) => {
+            let restore_error =
+                restore_sidetone.and_then(|percent| device.set_sidetone(percent).err());
+            (
+                Probe::Connected {
+                    battery,
+                    path: device.path().to_owned(),
+                },
+                restore_error,
+            )
+        }
+        Err(error) => {
+            let probe = match error.code {
+                ErrorCode::HeadsetOff => Probe::Off,
+                ErrorCode::NoDevice => Probe::NoDevice(error.message),
+                ErrorCode::PermissionDenied => Probe::Permission(error.message),
+                _ => Probe::Error(error.message),
+            };
+            (probe, None)
+        }
     }
 }
 
@@ -134,9 +152,13 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let config = load_config();
+    let mut config = load_config();
+    let text_color = tray::theme_for(config.icon_color);
+    config.icon_color =
+        tray::icon_color_for_style(config.icon_style, config.icon_color, text_color);
+    let text_color = config.icon_color.ink().unwrap_or(text_color);
     let (tx, rx) = mpsc::channel();
-    let tray = AppTray::new(tx.clone(), &config);
+    let tray = AppTray::new(tx.clone(), &config, text_color);
     // Inside Flatpak the host enforces its own D-Bus policy, so the dynamic
     // `org.kde.StatusNotifierItem-<pid>-<id>` well-known name cannot be
     // requested reliably. ksni explicitly supports registering with the
@@ -155,7 +177,7 @@ fn main() {
         bus.closed().await;
         let _ = tx.send(tray::Command::Quit);
     });
-    serial_loop(rx, handle, config, device);
+    serial_loop(rx, handle, config, device, text_color);
     // Remove our cache before releasing the instance lock.
     if let Err(error) = fs::remove_file(status::status_path()) {
         if error.kind() != std::io::ErrorKind::NotFound {

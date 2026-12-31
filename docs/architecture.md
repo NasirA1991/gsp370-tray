@@ -72,7 +72,10 @@ The tray menu communicates with the serial worker through a
 
 - `Quit` stops the worker after the current operation. The tray shuts down,
   clears its cache and releases the lock. Session bus loss uses the same path.
-- `Refresh` wakes the worker immediately.
+- `Refresh` wakes the worker immediately. Consecutive queued requests share
+  one probe. A refresh arriving during that probe can trigger another one.
+- `AutostartChanged` invalidates the cached display state after toggling
+  **Start at login**.
 - `Scroll` combines wheel steps into one sidetone change.
 - `SetRestore` saves the preference for restoring sidetone on reconnect.
 - `SetIconColor` changes the icon palette.
@@ -95,11 +98,16 @@ the last state. These are the configurable defaults.
 | serial/protocol error | 30 s |
 | starting/unknown | 5 s |
 
-After a successful probe, the worker updates the tray through
-`Handle::update`, writes the state cache, and evaluates low-battery
-notifications. The UI update and the cache are intentionally separate: a
-widget can keep showing the last cached value while the tray is alive, and can
-probe directly after the tray exits.
+The worker checks `Handle::update` and skips it when the displayed
+information is unchanged, except on permission errors where guidance depends
+on the installed udev rule. Changes to sidetone and autostart invalidate the
+previous display so temporary messages clear on the next probe. On reconnect
+with `restore_sidetone` enabled, the battery query and sidetone restore share
+one open device session and advisory lock.
+
+The hotplug listener ignores `/dev/ttyACM*` uevents that carry a different
+USB vendor/product ID than `1395:009a`, while keeping minimal events that omit
+USB IDs so disconnects are never missed.
 
 ## Serial layer
 
@@ -146,8 +154,10 @@ tray describe the device consistently.
 The directory is created user-private (mode `0700`). `status` contains
 `version=1`, `state`, optional `battery` and optional `device`; entries older
 than 90 seconds are ignored. Writes go through a private temporary file and
-`rename`, so readers never see a truncated file. Config and autostart files use
-the same atomic-write helper.
+`rename`, so readers never see a truncated file. The volatile cache skips
+the file sync used for config, history and autostart writes, and unchanged
+entries are rewritten at most every 40 seconds so they stay fresh within the
+90-second limit.
 
 The tray writes the cache after each probe. `--status` reads a fresh entry and
 otherwise probes; `--device` or a nonempty `GSP370_TTY` bypasses the cache because an
@@ -169,6 +179,12 @@ is transparent. In the **Colour** mode the text colour is selected from:
 2. the Freedesktop `org.freedesktop.appearance.color-scheme` portal setting;
 3. KDE's `[Colors:Window]` background brightness;
 4. the `GTK_THEME` name.
+
+The tray caches one set of pixmaps keyed by connection state, battery,
+foreground colour, style and palette, and parses the embedded font once per
+process. Fixed monochrome palettes skip theme lookups. Automatic Digits
+chooses its monochrome palette once at startup. Colour Headband checks the
+theme on subsequent polls.
 
 The arch uses the state accent: green for a normal charge,
 amber at 21–40 %, orange at 11–20 %, red at 10 % or less, and muted grey when
@@ -208,8 +224,11 @@ host config directory (`$HOST_XDG_CONFIG_HOME`, or `~/.config`), not its
 sandboxed config directory. The source and prebuilt uninstallers remove that
 autostart entry but keep the config.
 
-Low-battery notifications first call `org.freedesktop.Notifications` on the
-session D-Bus and fall back to `notify-send`; failure of both is non-fatal.
+A background thread starts on the first notification. It tries
+`org.freedesktop.Notifications` on the shared session connection and falls
+back to `notify-send`. Up to eight messages can wait for delivery. If the queue
+fills, the tray skips new messages and logs a warning. Shutdown does not wait
+for outstanding notifications.
 Notifications are evaluated in the serial worker only when the battery is
 readable, and each threshold is latched until the battery recovers.
 

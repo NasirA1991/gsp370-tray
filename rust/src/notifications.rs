@@ -1,4 +1,8 @@
-use std::process::Command as ProcessCommand;
+use std::{
+    process::Command as ProcessCommand,
+    sync::{mpsc, LazyLock},
+    thread,
+};
 
 fn notify_dbus(title: &str, body: &str) -> bool {
     zruntime::block_on(async {
@@ -40,6 +44,23 @@ fn notify_dbus(title: &str, body: &str) -> bool {
 }
 
 pub(crate) fn notify(title: &str, body: &str) {
+    // One lazy worker keeps both D-Bus and notify-send off the serial loop.
+    // Bound the backlog if the desktop stops accepting notifications.
+    static QUEUE: LazyLock<mpsc::SyncSender<(String, String)>> = LazyLock::new(|| {
+        let (tx, rx) = mpsc::sync_channel::<(String, String)>(8);
+        thread::spawn(move || {
+            for (title, body) in rx {
+                deliver(&title, &body);
+            }
+        });
+        tx
+    });
+    if QUEUE.try_send((title.into(), body.into())).is_err() {
+        eprintln!("gsp370-tray: notification queue unavailable: {title}");
+    }
+}
+
+fn deliver(title: &str, body: &str) {
     if notify_dbus(title, body) {
         return;
     }

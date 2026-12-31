@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Reuse the last set of tray icons, parse the embedded font once, hoist
+  headband render constants, skip unchanged tray updates and stop querying
+  the theme on every monochrome poll.
+- Combine consecutive refresh requests, ignore unrelated USB ACM hotplug events
+  when USB IDs are present, and deliver notifications on a bounded background
+  queue so a slow desktop service does not hold up sidetone controls.
+- Reuse the open device session for battery query and sidetone restore on
+  reconnect.
+- Keep status cache writes atomic without forcing a disk flush on each poll,
+  and throttle unchanged cache rewrites to 40-second intervals.
+- Fix a brief icon-palette flash when switching styles from the tray menu.
+
 ## 2.4.1 — 2026-12-30
 
 - Upgrade zbus to 6.10.0 to address RUSTSEC-2026-0740.

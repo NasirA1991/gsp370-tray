@@ -1,9 +1,7 @@
 use crate::{
-    icon::{self, IconColorMode, IconStyle, TrayState},
+    icon::{IconColorMode, IconStyle, TrayState},
     notifications::notify,
-    status,
-    tray::icon_color_for_style,
-    APP_ID,
+    status, APP_ID,
 };
 use std::{env, fs, path::PathBuf, time::Duration};
 
@@ -101,15 +99,9 @@ fn parse_config(text: &str) -> Config {
 }
 
 pub(crate) fn load_config() -> Config {
-    let mut config = fs::read_to_string(config_path())
+    fs::read_to_string(config_path())
         .map(|text| parse_config(&text))
-        .unwrap_or_default();
-    config.icon_color = icon_color_for_style(
-        config.icon_style,
-        config.icon_color,
-        icon::theme_text_color(),
-    );
-    config
+        .unwrap_or_default()
 }
 
 pub(crate) fn save_config(config: &Config) {

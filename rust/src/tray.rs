@@ -7,7 +7,7 @@ use crate::{
     permissions::{
         existing_rule_guidance, fix_device_permissions, permission_item_visible, rule_installed,
     },
-    probe,
+    probe_with_restore,
     serial::{Device, ErrorCode},
     state_name, status, Probe, APP_ID,
 };
@@ -15,14 +15,18 @@ use ksni::blocking::Handle;
 use ksni::menu::{CheckmarkItem, MenuItem, RadioGroup, RadioItem, StandardItem, Submenu};
 use ksni::{Category, Status, ToolTip};
 use std::{
+    cell::RefCell,
     sync::mpsc::{self, Receiver, Sender},
     thread,
     time::{Duration, Instant},
 };
 
+const STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(40);
+
 #[derive(Debug)]
 pub(crate) enum Command {
     Quit,
+    AutostartChanged,
     Refresh,
     SetSidetone(u8),
     SetAlerts(bool),
@@ -32,11 +36,54 @@ pub(crate) enum Command {
     SetIconColor(IconColorMode),
 }
 
+#[derive(PartialEq, Eq)]
+struct IconKey {
+    state: TrayState,
+    battery: Option<u8>,
+    text_color: [u8; 3],
+    style: IconStyle,
+    color: IconColorMode,
+}
+
+#[derive(PartialEq, Eq)]
+struct ProbeView {
+    state: TrayState,
+    battery: Option<u8>,
+    detail: String,
+    autostart: bool,
+    text_color: [u8; 3],
+}
+
+#[derive(PartialEq, Eq)]
+struct StatusKey {
+    state: TrayState,
+    battery: Option<u8>,
+    device: String,
+}
+
+fn should_write_status(
+    previous: Option<&(StatusKey, Instant)>,
+    current: &StatusKey,
+    now: Instant,
+) -> bool {
+    match previous {
+        Some((last_key, last_written)) => {
+            last_key != current
+                || now.saturating_duration_since(*last_written) >= STATUS_REFRESH_INTERVAL
+        }
+        None => true,
+    }
+}
+
+pub(crate) fn theme_for(mode: IconColorMode) -> [u8; 3] {
+    mode.ink().unwrap_or_else(icon::theme_text_color)
+}
+
 pub(crate) struct AppTray {
     battery: Option<u8>,
     state: TrayState,
     detail: String,
-    device: String,
+    pixmaps: RefCell<Option<(IconKey, Vec<ksni::Icon>)>>,
     sidetone: u8,
     alerts: bool,
     restore: bool,
@@ -55,19 +102,19 @@ impl Drop for AppTray {
 }
 
 impl AppTray {
-    pub(crate) fn new(tx: Sender<Command>, config: &Config) -> Self {
+    pub(crate) fn new(tx: Sender<Command>, config: &Config, text_color: [u8; 3]) -> Self {
         Self {
             battery: None,
             state: TrayState::Unknown,
             detail: "Starting…".into(),
-            device: String::new(),
+            pixmaps: RefCell::default(),
             sidetone: config.sidetone,
             alerts: config.alerts,
             restore: config.restore,
             autostart: autostart_enabled(),
             icon_style: config.icon_style,
             icon_color: config.icon_color,
-            text_color: icon::theme_text_color(),
+            text_color,
             tx,
         }
     }
@@ -160,13 +207,23 @@ impl ksni::Tray for AppTray {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        icon::icons(
-            self.state,
-            self.battery,
-            self.text_color,
-            self.icon_style,
-            self.icon_color,
-        )
+        let key = IconKey {
+            state: self.state,
+            battery: self.battery,
+            text_color: self.text_color,
+            style: self.icon_style,
+            color: self.icon_color,
+        };
+        // ksni needs owned pixels. Keep only the most recent render.
+        let mut cache = self.pixmaps.borrow_mut();
+        if let Some((previous, icons)) = cache.as_ref() {
+            if previous == &key {
+                return icons.clone();
+            }
+        }
+        let icons = icon::icons(key.state, key.battery, key.text_color, key.style, key.color);
+        *cache = Some((key, icons.clone()));
+        icons
     }
 
     fn tool_tip(&self) -> ToolTip {
@@ -300,6 +357,7 @@ impl ksni::Tray for AppTray {
                     } else {
                         remove_autostart()
                     };
+                    let _ = this.tx.send(Command::AutostartChanged);
                     match result {
                         Ok(()) => this.autostart = target,
                         Err(error) => {
@@ -348,6 +406,12 @@ impl ksni::Tray for AppTray {
                             } else {
                                 IconStyle::Headband
                             };
+                            this.icon_color = icon_color_after_style_change(
+                                this.icon_style,
+                                style,
+                                this.icon_color,
+                                this.text_color,
+                            );
                             this.icon_style = style;
                             let _ = this.tx.send(Command::SetIconStyle(style));
                         }),
@@ -467,27 +531,42 @@ fn sidetone_index_for(percent: u8) -> usize {
     }
 }
 
+#[derive(Default)]
+struct ProbeState {
+    last_battery: Option<u8>,
+    low_notified: u8,
+    previous: Option<ProbeView>,
+    last_status: Option<(StatusKey, Instant)>,
+    next_color: Option<[u8; 3]>,
+}
+
 fn update_from_probe(
     handle: &Handle<AppTray>,
     outcome: Probe,
     config: &Config,
-    last_battery: &mut Option<u8>,
-    low_notified: &mut u8,
+    probe_state: &mut ProbeState,
 ) -> Option<TrayState> {
     let (state, battery, detail, device_path) = match outcome {
         Probe::Connected { battery, path } => {
-            reset_low_notifications(&config.thresholds, battery, *last_battery, low_notified);
-            if config.history && *last_battery != Some(battery) {
+            reset_low_notifications(
+                &config.thresholds,
+                battery,
+                probe_state.last_battery,
+                &mut probe_state.low_notified,
+            );
+            if config.history && probe_state.last_battery != Some(battery) {
                 if let Err(err) = history::record(battery) {
                     eprintln!("gsp370-tray: cannot save history: {err}");
                 }
             }
-            *last_battery = Some(battery);
+            probe_state.last_battery = Some(battery);
 
             if config.alerts {
-                if let Some(threshold) =
-                    take_low_notification(&config.thresholds, battery, low_notified)
-                {
+                if let Some(threshold) = take_low_notification(
+                    &config.thresholds,
+                    battery,
+                    &mut probe_state.low_notified,
+                ) {
                     notify(
                         if Some(&threshold) == config.thresholds.last() {
                             "GSP 370 battery critical"
@@ -517,26 +596,57 @@ fn update_from_probe(
         Probe::Error(error) => (TrayState::Error, None, error, String::new()),
     };
 
-    let _ = status::write(
-        state_name(state),
+    let now = Instant::now();
+    let status_key = StatusKey {
+        state,
         battery,
-        if device_path.is_empty() {
-            None
-        } else {
-            Some(&device_path)
-        },
-    );
-    let text_color = icon::theme_text_color();
-    let updated = handle.update(|tray| {
+        device: device_path,
+    };
+    if should_write_status(probe_state.last_status.as_ref(), &status_key, now)
+        && status::write(
+            state_name(state),
+            battery,
+            if status_key.device.is_empty() {
+                None
+            } else {
+                Some(&status_key.device)
+            },
+        )
+        .is_ok()
+    {
+        probe_state.last_status = Some((status_key, now));
+    }
+    let text_color = probe_state
+        .next_color
+        .take()
+        .unwrap_or_else(|| theme_for(config.icon_color));
+    let view = ProbeView {
+        state,
+        battery,
+        detail,
+        autostart: autostart_enabled(),
+        text_color,
+    };
+    // Permission guidance also depends on the rule on disk. Always refresh it.
+    if state != TrayState::Permission && probe_state.previous.as_ref() == Some(&view) {
+        return Some(state);
+    }
+    handle.update(|tray| {
         tray.state = state;
         tray.battery = battery;
-        tray.detail = detail;
-        tray.device = device_path;
-        tray.alerts = config.alerts;
-        tray.autostart = autostart_enabled();
+        tray.detail.clone_from(&view.detail);
+        tray.autostart = view.autostart;
         tray.text_color = text_color;
-    });
-    updated.map(|()| state)
+    })?;
+    probe_state.previous = Some(view);
+    Some(state)
+}
+
+// Keep the first unrelated command in order. A later hotplug during the
+// probe still schedules a follow-up, so a reconnect cannot be missed.
+fn coalesce_refreshes(rx: &Receiver<Command>) -> Option<Command> {
+    rx.try_iter()
+        .find(|command| !matches!(command, Command::Refresh))
 }
 
 pub(crate) fn serial_loop(
@@ -544,10 +654,13 @@ pub(crate) fn serial_loop(
     handle: Handle<AppTray>,
     mut config: Config,
     device_override: Option<String>,
+    initial_color: [u8; 3],
 ) {
+    let mut probe_state = ProbeState {
+        next_color: Some(initial_color),
+        ..ProbeState::default()
+    };
     let mut next_poll = Instant::now() + Duration::from_millis(250);
-    let mut last_battery: Option<u8> = None;
-    let mut low_notified: u8 = 0;
     let mut connected = false;
     let mut pending = None;
 
@@ -568,7 +681,12 @@ pub(crate) fn serial_loop(
         if let Some(command) = command {
             match command {
                 Command::Quit => break,
+                Command::AutostartChanged => probe_state.previous = None,
                 Command::Refresh => {
+                    pending = coalesce_refreshes(&rx);
+                    if matches!(pending, Some(Command::Quit)) {
+                        break;
+                    }
                     next_poll = Instant::now();
                 }
                 Command::SetRestore(enabled) => {
@@ -581,24 +699,44 @@ pub(crate) fn serial_loop(
                     let _ = handle.update(|tray| tray.alerts = enabled);
                 }
                 Command::SetIconStyle(style) => {
+                    if config.icon_style == style {
+                        continue;
+                    }
+                    let text_color = if style == IconStyle::Headband
+                        || config.icon_color == IconColorMode::Colour
+                    {
+                        icon::theme_text_color()
+                    } else {
+                        config.icon_color.ink().unwrap()
+                    };
                     let color = icon_color_after_style_change(
                         config.icon_style,
                         style,
                         config.icon_color,
-                        icon::theme_text_color(),
+                        text_color,
                     );
+                    probe_state.previous = None;
+                    let text_color = color.ink().unwrap_or(text_color);
+                    probe_state.next_color = None;
                     config.icon_style = style;
                     config.icon_color = color;
                     save_config(&config);
                     let _ = handle.update(|tray| {
+                        tray.text_color = text_color;
                         tray.icon_style = style;
                         tray.icon_color = color;
                     });
                 }
                 Command::SetIconColor(mode) => {
+                    probe_state.previous = None;
+                    probe_state.next_color = None;
+                    let text_color = theme_for(mode);
                     config.icon_color = mode;
                     save_config(&config);
-                    let _ = handle.update(|tray| tray.icon_color = mode);
+                    let _ = handle.update(|tray| {
+                        tray.icon_color = mode;
+                        tray.text_color = text_color;
+                    });
                 }
                 Command::Scroll(_) | Command::SetSidetone(_) => {
                     let percent = match command {
@@ -632,6 +770,7 @@ pub(crate) fn serial_loop(
                         Command::SetSidetone(percent) => percent,
                         _ => unreachable!(),
                     };
+                    probe_state.previous = None;
                     let result = Device::open(device_override.as_deref())
                         .and_then(|device| device.set_sidetone(percent));
                     match result {
@@ -661,6 +800,7 @@ pub(crate) fn serial_loop(
                             if state == Some(TrayState::Off) {
                                 connected = false;
                                 let _ = status::write("off", None, None);
+                                probe_state.last_status = None;
                             }
                             next_poll = Instant::now() + Duration::from_millis(500);
                         }
@@ -670,28 +810,20 @@ pub(crate) fn serial_loop(
         }
 
         if Instant::now() >= next_poll {
-            let outcome = probe(device_override.as_deref());
+            let restore_sidetone = (config.restore && !connected).then_some(config.sidetone);
+            let (outcome, restore_error) =
+                probe_with_restore(device_override.as_deref(), restore_sidetone);
             match &outcome {
-                Probe::Connected { path, .. } => {
-                    if config.restore && !connected {
-                        if let Err(err) =
-                            Device::open(Some(path)).and_then(|d| d.set_sidetone(config.sidetone))
-                        {
-                            notify("GSP 370 sidetone", &format!("Restore failed: {err}"));
-                        }
+                Probe::Connected { .. } => {
+                    if let Some(err) = restore_error {
+                        notify("GSP 370 sidetone", &format!("Restore failed: {err}"));
                     }
                     connected = true;
                 }
                 Probe::Off | Probe::NoDevice(_) => connected = false,
                 _ => {}
             }
-            let Some(state) = update_from_probe(
-                &handle,
-                outcome,
-                &config,
-                &mut last_battery,
-                &mut low_notified,
-            ) else {
+            let Some(state) = update_from_probe(&handle, outcome, &config, &mut probe_state) else {
                 break;
             };
             next_poll = Instant::now() + config.poll_interval(state);
@@ -703,6 +835,92 @@ pub(crate) fn serial_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refresh_burst_preserves_interleaved_commands() {
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..10 {
+            tx.send(Command::Refresh).unwrap();
+        }
+        tx.send(Command::SetSidetone(40)).unwrap();
+        tx.send(Command::Refresh).unwrap();
+        tx.send(Command::Quit).unwrap();
+        assert!(matches!(
+            coalesce_refreshes(&rx),
+            Some(Command::SetSidetone(40))
+        ));
+        assert!(matches!(rx.try_recv(), Ok(Command::Refresh)));
+        assert!(matches!(coalesce_refreshes(&rx), Some(Command::Quit)));
+    }
+
+    #[test]
+    fn pixmap_cache_reuses_only_matching_visual_inputs() {
+        use ksni::Tray as _;
+        let (tx, _rx) = mpsc::channel();
+        let mut tray = AppTray::new(tx, &Config::default(), [255; 3]);
+        tray.state = TrayState::Connected;
+        tray.battery = Some(72);
+        let original = tray.icon_pixmap();
+        // Mark the cached copy so this checks reuse, not just identical output.
+        tray.pixmaps.get_mut().as_mut().unwrap().1.clear();
+        tray.detail = "Updated tooltip".into();
+        assert!(tray.icon_pixmap().is_empty());
+        tray.battery = Some(12);
+        let changed = tray.icon_pixmap();
+        assert_ne!(original.last().unwrap().data, changed.last().unwrap().data);
+        tray.icon_style = IconStyle::Headband;
+        assert_ne!(
+            changed.last().unwrap().data,
+            tray.icon_pixmap().last().unwrap().data
+        );
+    }
+
+    #[test]
+    fn status_write_throttle_respects_changes_and_interval() {
+        let start = Instant::now();
+        let connected = StatusKey {
+            state: TrayState::Connected,
+            battery: Some(80),
+            device: "/dev/ttyACM0".into(),
+        };
+        let lower = StatusKey {
+            state: TrayState::Connected,
+            battery: Some(79),
+            device: "/dev/ttyACM0".into(),
+        };
+        let off = StatusKey {
+            state: TrayState::Off,
+            battery: None,
+            device: String::new(),
+        };
+
+        assert!(should_write_status(None, &connected, start));
+        let last = (connected, start);
+        let same = StatusKey {
+            state: TrayState::Connected,
+            battery: Some(80),
+            device: "/dev/ttyACM0".into(),
+        };
+        assert!(!should_write_status(
+            Some(&last),
+            &same,
+            start + STATUS_REFRESH_INTERVAL - Duration::from_secs(1)
+        ));
+        assert!(should_write_status(
+            Some(&last),
+            &same,
+            start + STATUS_REFRESH_INTERVAL
+        ));
+        assert!(should_write_status(
+            Some(&last),
+            &lower,
+            start + Duration::from_secs(5)
+        ));
+        assert!(should_write_status(
+            Some(&last),
+            &off,
+            start + Duration::from_secs(5)
+        ));
+    }
     #[test]
     fn sidetone_index_tracks_nearest_menu_step() {
         assert_eq!(sidetone_index_for(0), 0);
@@ -718,7 +936,7 @@ mod tests {
         use ksni::Tray as _;
         let color_labels = |config: Config| {
             let (tx, _rx) = mpsc::channel();
-            let tray = AppTray::new(tx, &config);
+            let tray = AppTray::new(tx, &config, [255; 3]);
             let menu = tray.menu();
             let tray_icon = menu
                 .iter()
