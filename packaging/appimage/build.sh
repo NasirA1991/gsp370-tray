@@ -51,6 +51,7 @@ cp packaging/gsp370-tray.svg "$appdir/.DirIcon"
 install -Dm644 "packaging/$app_id.metainfo.xml" "$appdir/usr/share/metainfo/$app_id.appdata.xml"
 install -Dm644 packaging/70-gsp370.rules "$appdir/usr/share/gsp370-tray/70-gsp370.rules"
 install -Dm644 LICENSE "$appdir/usr/share/doc/gsp370-tray/LICENSE"
+install -Dm644 rust/assets/NotoSans-OFL.txt "$appdir/usr/share/doc/gsp370-tray/NotoSans-OFL.txt"
 install -Dm644 README.md "$appdir/usr/share/doc/gsp370-tray/README.md"
 chmod -R a+rX "$appdir"
 

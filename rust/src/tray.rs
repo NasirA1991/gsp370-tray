@@ -22,6 +22,7 @@ use std::{
 
 #[derive(Debug)]
 pub(crate) enum Command {
+    Quit,
     Refresh,
     SetSidetone(u8),
     SetAlerts(bool),
@@ -44,6 +45,13 @@ pub(crate) struct AppTray {
     icon_color: IconColorMode,
     text_color: [u8; 3],
     tx: Sender<Command>,
+}
+
+impl Drop for AppTray {
+    fn drop(&mut self) {
+        // The hotplug and bus listeners may still hold command senders.
+        let _ = self.tx.send(Command::Quit);
+    }
 }
 
 impl AppTray {
@@ -371,7 +379,9 @@ impl ksni::Tray for AppTray {
         items.push(
             StandardItem {
                 label: "Quit".into(),
-                activate: Box::new(|_, _| std::process::exit(0)),
+                activate: Box::new(|tray: &mut Self, _| {
+                    let _ = tray.tx.send(Command::Quit);
+                }),
                 ..Default::default()
             }
             .into(),
@@ -463,7 +473,7 @@ fn update_from_probe(
     config: &Config,
     last_battery: &mut Option<u8>,
     low_notified: &mut u8,
-) -> TrayState {
+) -> Option<TrayState> {
     let (state, battery, detail, device_path) = match outcome {
         Probe::Connected { battery, path } => {
             reset_low_notifications(&config.thresholds, battery, *last_battery, low_notified);
@@ -526,10 +536,7 @@ fn update_from_probe(
         tray.autostart = autostart_enabled();
         tray.text_color = text_color;
     });
-    if updated.is_none() {
-        std::process::exit(0);
-    }
-    state
+    updated.map(|()| state)
 }
 
 pub(crate) fn serial_loop(
@@ -549,9 +556,8 @@ pub(crate) fn serial_loop(
         let wait = next_poll.saturating_duration_since(now);
         let command = if pending.is_some() {
             pending.take()
-        } else if wait.is_zero() {
-            None
         } else {
+            // A zero timeout still checks for queued commands before a due poll.
             match rx.recv_timeout(wait) {
                 Ok(command) => Some(command),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
@@ -561,6 +567,7 @@ pub(crate) fn serial_loop(
 
         if let Some(command) = command {
             match command {
+                Command::Quit => break,
                 Command::Refresh => {
                     next_poll = Instant::now();
                 }
@@ -678,16 +685,19 @@ pub(crate) fn serial_loop(
                 Probe::Off | Probe::NoDevice(_) => connected = false,
                 _ => {}
             }
-            let state = update_from_probe(
+            let Some(state) = update_from_probe(
                 &handle,
                 outcome,
                 &config,
                 &mut last_battery,
                 &mut low_notified,
-            );
+            ) else {
+                break;
+            };
             next_poll = Instant::now() + config.poll_interval(state);
         }
     }
+    handle.shutdown().wait();
 }
 
 #[cfg(test)]

@@ -55,6 +55,9 @@ jobs:
         working-directory: rust
         run: python3 ../tests/e2e_pty.py ./target/debug/gsp370-tray
 
+      - name: Plasma widget status command
+        run: python3 tests/widget_status.py
+
       - name: Simulated tray session
         run: |
           sudo apt-get update
@@ -130,6 +133,7 @@ jobs:
           "$image" --appimage-extract-and-run --version | grep -Fx "gsp370-tray $version"
           work="$(mktemp -d)"
           (cd "$work" && "$GITHUB_WORKSPACE/$image" --appimage-extract >/dev/null)
+          test -s "$work/squashfs-root/usr/share/doc/gsp370-tray/NotoSans-OFL.txt"
           test -x "$work/squashfs-root/AppRun"
           "$work/squashfs-root/AppRun" --version | grep -Fx "gsp370-tray $version"
 
@@ -163,5 +167,13 @@ jobs:
           ./packaging/flatpak/build.sh dist
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -n1)"
           sudo flatpak install -y --noninteractive "dist/gsp370-tray-${version}-x86_64.flatpak"
+          flatpak run --command=sh io.github.NasirA1991.Gsp370Tray -c 'test -s /app/share/doc/gsp370-tray/NotoSans-OFL.txt'
           flatpak run --command=gsp370-tray \
             io.github.NasirA1991.Gsp370Tray --version | grep -Fx "gsp370-tray $version"
+          flatpak run --command=sh io.github.NasirA1991.Gsp370Tray -ec '
+            : "${XDG_RUNTIME_DIR:?missing Flatpak runtime directory}"
+            dir="$XDG_RUNTIME_DIR/app/$FLATPAK_ID/gsp370-tray"
+            mkdir -p "$dir"
+            printf "state=on\nbattery=77\n" > "$dir/status"
+          '
+          flatpak run io.github.NasirA1991.Gsp370Tray --status | grep -Fx "battery=77"

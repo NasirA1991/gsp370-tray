@@ -443,9 +443,9 @@ fn kde_window_background() -> Option<[u8; 3]> {
 /// primary source because it also works on GNOME and other non-KDE desktops.
 fn portal_color_scheme() -> Option<bool> {
     zruntime::block_on(async {
-        let connection = zbus::Connection::session().await.ok()?;
+        let connection = crate::SESSION_BUS.as_ref().ok()?;
         let proxy = zbus::Proxy::new(
-            &connection,
+            connection,
             "org.freedesktop.portal.Desktop",
             "/org/freedesktop/portal/desktop",
             "org.freedesktop.portal.Settings",

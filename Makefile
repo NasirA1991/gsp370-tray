@@ -2,7 +2,7 @@ CARGO ?= cargo
 MANIFEST ?= rust/Cargo.toml
 BINARY ?= rust/target/release/gsp370-tray
 
-.PHONY: all build test e2e fmt clippy check validate appimage flatpak
+.PHONY: all build test e2e widget-test fmt clippy check validate appimage flatpak
 
 all: build
 
@@ -21,7 +21,10 @@ fmt:
 clippy:
 	$(CARGO) clippy --locked --all-targets --manifest-path $(MANIFEST) -- -D warnings
 
-check: fmt clippy test e2e
+widget-test:
+	python3 tests/widget_status.py
+
+check: fmt clippy test e2e widget-test
 
 validate:
 	python3 scripts/generate-cargo-sources.py --check

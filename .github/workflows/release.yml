@@ -47,6 +47,7 @@ jobs:
           set -euo pipefail
           cargo test --release --locked --manifest-path rust/Cargo.toml
           cargo build --release --locked --manifest-path rust/Cargo.toml
+          python3 tests/widget_status.py
           python3 tests/e2e_pty.py ./rust/target/release/gsp370-tray
 
       - name: Prepare release bundles
@@ -174,6 +175,7 @@ jobs:
           "$image" --appimage-extract-and-run --version | grep -Fx "gsp370-tray $VERSION"
           work="$(mktemp -d)"
           (cd "$work" && "$GITHUB_WORKSPACE/$image" --appimage-extract >/dev/null)
+          test -s "$work/squashfs-root/usr/share/doc/gsp370-tray/NotoSans-OFL.txt"
           test -x "$work/squashfs-root/AppRun"
           test -x "$work/squashfs-root/usr/bin/gsp370-tray"
           test -f "$work/squashfs-root/usr/share/metainfo/io.github.NasirA1991.Gsp370Tray.appdata.xml"
@@ -223,6 +225,7 @@ jobs:
           set -euo pipefail
           bundle="dist/gsp370-tray-${VERSION}-x86_64.flatpak"
           sudo flatpak install -y --noninteractive "$bundle"
+          flatpak run --command=sh io.github.NasirA1991.Gsp370Tray -c 'test -s /app/share/doc/gsp370-tray/NotoSans-OFL.txt'
           flatpak run --command=gsp370-tray \
             io.github.NasirA1991.Gsp370Tray --version | grep -Fx "gsp370-tray $VERSION"
 
@@ -475,6 +478,7 @@ jobs:
           cargo test --locked --manifest-path "$src/rust/Cargo.toml"
           cargo build --release --locked --manifest-path "$src/rust/Cargo.toml"
           "$src/rust/target/release/gsp370-tray" --version | grep -Fx "gsp370-tray $VERSION"
+          python3 "$src/tests/widget_status.py"
           python3 "$src/tests/e2e_pty.py" "$src/rust/target/release/gsp370-tray"
 
       - name: Verify binary archive and AppImage
@@ -491,6 +495,7 @@ jobs:
           appdir="$RUNNER_TEMP/appimage-check"
           mkdir -p "$appdir"
           (cd "$appdir" && "$image" --appimage-extract >/dev/null)
+          test -s "$appdir/squashfs-root/usr/share/doc/gsp370-tray/NotoSans-OFL.txt"
           test -x "$appdir/squashfs-root/AppRun"
           test -x "$appdir/squashfs-root/usr/bin/gsp370-tray"
           test -f "$appdir/squashfs-root/usr/share/metainfo/io.github.NasirA1991.Gsp370Tray.appdata.xml"
@@ -507,5 +512,6 @@ jobs:
           sudo flatpak install -y --noninteractive flathub org.freedesktop.Platform//25.08
           sudo flatpak install -y --noninteractive \
             "verify/gsp370-tray-$VERSION-x86_64.flatpak"
+          flatpak run --command=sh io.github.NasirA1991.Gsp370Tray -c 'test -s /app/share/doc/gsp370-tray/NotoSans-OFL.txt'
           flatpak run --command=gsp370-tray \
             io.github.NasirA1991.Gsp370Tray --version | grep -Fx "gsp370-tray $VERSION"

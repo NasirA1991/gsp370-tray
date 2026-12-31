@@ -5,11 +5,11 @@ fn notify_dbus(title: &str, body: &str) -> bool {
         use std::collections::HashMap;
         use zbus::wire::Variant;
 
-        let Ok(connection) = zbus::Connection::session().await else {
+        let Ok(connection) = crate::SESSION_BUS.as_ref() else {
             return false;
         };
         let Ok(proxy) = zbus::Proxy::new(
-            &connection,
+            connection,
             "org.freedesktop.Notifications",
             "/org/freedesktop/Notifications",
             "org.freedesktop.Notifications",

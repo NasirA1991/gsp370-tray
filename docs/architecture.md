@@ -18,6 +18,8 @@ no network service and no public library API.
 | `rust/src/status.rs` | Runtime state directory, status cache, atomic writes and single-instance lock path |
 | `rust/src/icon.rs` | Tray pixmaps, theme-aware text colour and small-size bitmap faces |
 | `tests/e2e_pty.py` | Pseudo-terminal integration test with a fake dongle |
+| `tests/tray_session.py` | Simulated tray, notifications, Quit and session bus loss |
+| `tests/widget_status.py` | Plasma status command with multiple local installs |
 | `packaging/` | udev rule, desktop entries, icon, AppStream metadata, AUR template, Plasma widget, AppImage and Flatpak manifests |
 | `scripts/generate-cargo-sources.py` | Generates the Flatpak offline Cargo source manifest from `rust/Cargo.lock` |
 | `.github/workflows/` | CI and tagged-release automation, including post-release verification |
@@ -27,8 +29,8 @@ no network service and no public library API.
 With no CLI action, the process has four cooperating parts:
 
 1. **StatusNotifierItem service.** `ksni` publishes the tray icon and menu over
-   D-Bus. The main thread parks after starting the service.
-2. **Serial worker.** A dedicated thread owns all access to the dongle. It
+   D-Bus. A shared portal connection tracks session bus shutdown.
+2. **Serial worker.** The main thread handles tray access to the dongle. It
    polls the device, applies menu commands and writes the shared status cache.
 3. **Status cache.** A small file under the per-user runtime directory lets
    the Plasma widget and `--status` read the last result without opening the
@@ -68,7 +70,12 @@ is released on close. A competing operation waits up to four seconds.
 The tray menu communicates with the serial worker through a
 `std::sync::mpsc` channel:
 
-- `Refresh` wakes the worker immediately;
+- `Quit` stops the worker after the current operation. The tray shuts down,
+  clears its cache and releases the lock. Session bus loss uses the same path.
+- `Refresh` wakes the worker immediately.
+- `Scroll` combines wheel steps into one sidetone change.
+- `SetRestore` saves the preference for restoring sidetone on reconnect.
+- `SetIconColor` changes the icon palette.
 - `SetSidetone(percent)` opens the device, applies the level and saves the
   new value only after success;
 - `SetAlerts(enabled)` updates the config and the menu.
@@ -131,7 +138,8 @@ tray describe the device consistently.
 `rust/src/status.rs` chooses the state directory in this order:
 
 1. `GSP370_STATE_DIR`;
-2. `$XDG_RUNTIME_DIR/gsp370-tray`;
+2. `$XDG_RUNTIME_DIR/gsp370-tray` for native installs or
+   `$XDG_RUNTIME_DIR/app/$FLATPAK_ID/gsp370-tray` in Flatpak;
 3. `$HOME/.cache/gsp370-tray`;
 4. a temporary directory named after the effective UID.
 
@@ -176,7 +184,7 @@ small headband instead of the text.
 
 ## Configuration and desktop integration
 
-The config is a four-key `key=value` file:
+The tray reads `key=value` settings from the following file by default.
 
 ```text
 ~/.config/gsp370-tray/config

@@ -28,6 +28,13 @@ impl Status {
     }
 }
 
+fn runtime_state_dir(base: &Path, flatpak_id: Option<&str>) -> PathBuf {
+    match flatpak_id {
+        Some(id) => base.join("app").join(id).join(crate::APP_ID),
+        None => base.join(crate::APP_ID),
+    }
+}
+
 pub fn state_dir() -> PathBuf {
     if let Ok(dir) = env::var("GSP370_STATE_DIR") {
         if !dir.is_empty() {
@@ -36,7 +43,8 @@ pub fn state_dir() -> PathBuf {
     }
     if let Ok(dir) = env::var("XDG_RUNTIME_DIR") {
         if !dir.is_empty() {
-            return PathBuf::from(dir).join("gsp370-tray");
+            let id = crate::autostart::in_flatpak().then(crate::autostart::flatpak_id);
+            return runtime_state_dir(Path::new(&dir), id.as_deref());
         }
     }
     if let Ok(home) = env::var("HOME") {
@@ -84,8 +92,11 @@ pub fn write(state: &str, battery: Option<u8>, device: Option<&str>) -> io::Resu
 }
 
 pub fn read() -> Option<Status> {
-    let path = status_path();
-    let metadata = fs::metadata(&path).ok()?;
+    read_at(&status_path())
+}
+
+fn read_at(path: &Path) -> Option<Status> {
+    let metadata = fs::metadata(path).ok()?;
     let modified = metadata.modified().ok()?;
     let age = SystemTime::now().duration_since(modified).ok()?;
     if age > MAX_AGE {
@@ -121,7 +132,7 @@ pub fn parse(text: &str) -> Option<Status> {
     ) {
         return None;
     }
-    if battery.is_some_and(|level| level > 100) {
+    if (state == "on" && battery.is_none()) || battery.is_some_and(|level| level > 100) {
         return None;
     }
     Some(Status {
@@ -174,6 +185,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_and_flatpak_runtime_paths() {
+        let base = Path::new("/run/user/1000");
+        assert_eq!(runtime_state_dir(base, None), base.join("gsp370-tray"));
+        assert_eq!(
+            runtime_state_dir(base, Some("org.example.Tray")),
+            base.join("app/org.example.Tray/gsp370-tray")
+        );
+    }
+
+    #[test]
     fn parses_full_and_minimal_status() {
         let status = parse("version=1\nstate=on\nbattery=83\ndevice=/dev/ttyACM0\n").unwrap();
         assert_eq!(status.state, "on");
@@ -189,8 +210,22 @@ mod tests {
     #[test]
     fn rejects_bad_states_and_batteries() {
         assert!(parse("state=on\nbattery=101\n").is_none());
+        assert!(parse("state=on\n").is_none());
         assert!(parse("state=banana\n").is_none());
         assert!(parse("battery=50\n").is_none());
+    }
+
+    #[test]
+    fn cache_ignores_stale_and_future_entries() {
+        let path = env::temp_dir().join(format!("gsp370-age-test-{}", std::process::id()));
+        atomic_write(&path, b"state=off\n").unwrap();
+        assert_eq!(read_at(&path).unwrap().state, "off");
+        let now = SystemTime::now();
+        for time in [now - MAX_AGE - Duration::from_secs(1), now + MAX_AGE] {
+            fs::File::open(&path).unwrap().set_modified(time).unwrap();
+            assert!(read_at(&path).is_none());
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

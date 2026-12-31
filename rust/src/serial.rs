@@ -54,7 +54,7 @@ fn read_attr(path: &Path) -> Option<String> {
 fn find_port() -> Option<String> {
     let mut ports = Vec::new();
     for entry in fs::read_dir("/sys/class/tty").ok()? {
-        let entry = entry.ok()?;
+        let Ok(entry) = entry else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
         if !name.starts_with("ttyACM") {
             continue;
@@ -116,11 +116,12 @@ fn open_path(path: &str) -> Result<Device, Error> {
     if fd < 0 {
         let err = io::Error::last_os_error();
         let code = match err.raw_os_error() {
-            Some(libc::EACCES) | Some(libc::EPERM) => ErrorCode::PermissionDenied,
+            Some(libc::ENOENT | libc::ENODEV | libc::ENXIO) => ErrorCode::NoDevice,
+            Some(libc::EACCES | libc::EPERM) => ErrorCode::PermissionDenied,
             _ => ErrorCode::OpenFailed,
         };
         let hint = if code == ErrorCode::PermissionDenied {
-            ". Install packaging/70-gsp370.rules (or join the uucp group)."
+            ". Install packaging/70-gsp370.rules (or join the device’s serial group, usually dialout or uucp)."
         } else {
             ""
         };
@@ -234,7 +235,19 @@ impl Device {
                 }
                 return Err(err);
             }
-            return Ok(ready > 0);
+            if pfd.revents & libc::POLLNVAL != 0 {
+                return Err(io::Error::from_raw_os_error(libc::EBADF));
+            }
+            // Drain any final bytes that arrived together with a hangup.
+            if pfd.revents & (libc::POLLERR | libc::POLLHUP) != 0
+                && pfd.revents & events & libc::POLLIN == 0
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    format!("The dongle closed the serial port ({}).", self.path),
+                ));
+            }
+            return Ok(pfd.revents & events != 0);
         }
     }
 
@@ -248,6 +261,12 @@ impl Device {
             if n > 0 {
                 written += n as usize;
                 continue;
+            }
+            if n == 0 {
+                return Err(Error::new(
+                    ErrorCode::WriteFailed,
+                    format!("No bytes written to {}.", self.path),
+                ));
             }
             let err = io::Error::last_os_error();
             match err.kind() {
@@ -324,15 +343,15 @@ impl Device {
                 }
                 continue;
             }
+            if n == 0 {
+                return Err(Error::new(
+                    ErrorCode::ReadFailed,
+                    format!("The dongle closed the serial port ({}).", self.path),
+                ));
+            }
             let err = io::Error::last_os_error();
             match err.kind() {
                 io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock => continue,
-                _ if n == 0 => {
-                    return Err(Error::new(
-                        ErrorCode::ReadFailed,
-                        format!("The dongle closed the serial port ({}).", self.path),
-                    ))
-                }
                 _ => {
                     return Err(Error::new(
                         ErrorCode::ReadFailed,
@@ -387,6 +406,69 @@ impl Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eof_after_would_block_is_a_read_failure() {
+        use std::io::Read;
+        use std::net::Shutdown;
+        use std::os::unix::net::UnixStream;
+
+        let (mut port, peer) = UnixStream::pair().unwrap();
+        port.set_nonblocking(true).unwrap();
+        // Simulate a previous nonblocking operation leaving EAGAIN in errno.
+        assert_eq!(
+            port.read(&mut [0]).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        peer.shutdown(Shutdown::Write).unwrap();
+        let device = Device {
+            file: File::from(std::os::fd::OwnedFd::from(port)),
+            path: "test socket".into(),
+        };
+        assert_eq!(device.battery().unwrap_err().code, ErrorCode::ReadFailed);
+    }
+
+    #[test]
+    fn hangup_allows_final_read_but_rejects_writes() {
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixStream;
+
+        let (port, mut peer) = UnixStream::pair().unwrap();
+        peer.write_all(b"ok").unwrap();
+        drop(peer);
+        let mut device = Device {
+            file: File::from(std::os::fd::OwnedFd::from(port)),
+            path: "test socket".into(),
+        };
+        let timeout = Duration::from_secs(1);
+        assert!(device.wait(libc::POLLIN, timeout).unwrap());
+        let mut reply = [0; 2];
+        device.file.read_exact(&mut reply).unwrap();
+        assert_eq!(&reply, b"ok");
+        assert_eq!(
+            device.wait(libc::POLLOUT, timeout).unwrap_err().kind(),
+            io::ErrorKind::BrokenPipe
+        );
+    }
+
+    #[test]
+    fn missing_device_at_open_is_no_device() {
+        assert!(matches!(
+            open_path("/dev/null/missing"),
+            Err(Error {
+                code: ErrorCode::OpenFailed,
+                ..
+            })
+        ));
+        let missing = format!("/dev/gsp370-test-missing-{}", std::process::id());
+        assert!(matches!(
+            open_path(&missing),
+            Err(Error {
+                code: ErrorCode::NoDevice,
+                ..
+            })
+        ));
+    }
 
     #[test]
     fn confines_explicit_devices_to_dev() {

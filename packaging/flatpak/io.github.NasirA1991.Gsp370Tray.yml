@@ -30,6 +30,7 @@ modules:
       - install -Dm644 packaging/io.github.NasirA1991.Gsp370Tray.metainfo.xml /app/share/metainfo/io.github.NasirA1991.Gsp370Tray.metainfo.xml
       - install -Dm644 packaging/70-gsp370.rules /app/share/gsp370-tray/70-gsp370.rules
       - install -Dm644 LICENSE /app/share/doc/gsp370-tray/LICENSE
+      - install -Dm644 rust/assets/NotoSans-OFL.txt /app/share/doc/gsp370-tray/NotoSans-OFL.txt
       - install -Dm644 README.md /app/share/doc/gsp370-tray/README.md
     sources:
       - type: dir

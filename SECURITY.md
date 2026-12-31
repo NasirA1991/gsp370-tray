@@ -12,7 +12,7 @@ the latest GitHub release.
 
 | Version | Supported |
 |---|---|
-| 2.2.x | Yes |
+| 2.4.x | Yes |
 | Earlier | No |
 
 ## Reporting a vulnerability
@@ -59,7 +59,7 @@ not in a security report.
 - The release workflow uses a repository secret for the AUR SSH key. Never
   paste that key, tokens or other credentials into an issue, pull request or
   log.
-- The udev rule grants access to the active local seat and sets a `uucp` group
-  fallback; it does not make the device world-readable.
+- The udev rule grants access to the active local seat and preserves the
+  distribution’s default serial device group.
 - Running the application as root is not required and is not supported for
   normal tray use.

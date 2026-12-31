@@ -2,6 +2,7 @@
 
 Uses python3-dbus and PyGObject to stand in for a desktop tray host.
 """
+import fcntl
 import os
 from pathlib import Path
 import subprocess
@@ -20,11 +21,16 @@ from e2e_pty import FakeDongle
 
 class Portal(dbus.service.Object):
     queried = False
+    stall_next = False
 
-    @dbus.service.method("org.freedesktop.portal.Settings", in_signature="ss", out_signature="v")
-    def ReadOne(self, namespace, key):
+    @dbus.service.method("org.freedesktop.portal.Settings", in_signature="ss", out_signature="v",
+                         async_callbacks=("reply", "error"))
+    def ReadOne(self, namespace, key, reply, error):
         self.queried = (namespace, key) == ("org.freedesktop.appearance", "color-scheme")
-        return dbus.UInt32(1)
+        if self.stall_next:
+            self.stall_next = False
+            return  # Deliberately withhold one reply without blocking the mock bus.
+        reply(dbus.UInt32(1))
 
 
 class Notifications(dbus.service.Object):
@@ -40,6 +46,8 @@ class Notifications(dbus.service.Object):
 
 
 class Watcher(dbus.service.Object):
+    service = None
+
     @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="ss", out_signature="v")
     def Get(self, interface, prop):
         return dbus.Boolean(True)
@@ -58,7 +66,14 @@ def exercise(binary, root):
     env = dict(os.environ, XDG_CONFIG_HOME=str(root), XDG_STATE_HOME=str(root),
                GSP370_STATE_DIR=str(root / "runtime"))
     env.pop("GSP370_TEXT_COLOR", None)
+    portal.stall_next = True
     proc = subprocess.Popen([binary, "-d", d.path], env=env)
+
+    def scroll():
+        subprocess.run(["gdbus", "call", "--session", "--dest", watcher.service,
+                        "--object-path", "/StatusNotifierItem", "--method",
+                        "org.kde.StatusNotifierItem.Scroll", "120", "vertical"],
+                       check=True, timeout=5)
 
     def battery(level):
         assert d.next_command(6) == (0x9C, b"")
@@ -76,7 +91,9 @@ def exercise(binary, root):
     try:
         battery(80)
         sidetone(9)
+        # The portal timeout must allow the next probe within the six-second limit.
         battery(80)  # no second restore on a connected poll
+        assert not portal.stall_next
         battery(None)
         battery(79)
         sidetone(9)
@@ -85,10 +102,7 @@ def exercise(binary, root):
         while "battery=79" not in status.read_text():
             assert time.monotonic() < deadline
             time.sleep(0.02)
-        subprocess.run(["gdbus", "call", "--session", "--dest", watcher.service,
-                        "--object-path", "/StatusNotifierItem", "--method",
-                        "org.kde.StatusNotifierItem.Scroll", "120", "vertical"],
-                       check=True, timeout=5)
+        scroll()
         sidetone(10)
         battery(79)
         assert portal.queried
@@ -97,10 +111,65 @@ def exercise(binary, root):
         assert "sidetone=50\n" in config.read_text()
         out = subprocess.check_output([binary, "--history"], env=env, text=True)
         assert [line.split(",")[1] for line in out.splitlines()] == ["battery", "80", "79"]
+        duplicate = subprocess.run([binary, "-d", d.path], env=env, timeout=3,
+                                   capture_output=True, text=True, check=True)
+        assert "another instance" in duplicate.stderr
+        assert status.exists()
+
+        client = dbus.SessionBus(private=True)
+        client.set_exit_on_disconnect(False)
+        menu = dbus.Interface(client.get_object(watcher.service, "/MenuBar"),
+                              "com.canonical.dbusmenu")
+        _, layout = menu.GetLayout(0, 1, ["label"], timeout=3)
+        quit_id = next(item[0] for item in layout[2] if item[1].get("label") == "Quit")
+        # Quit between the two device commands. The tray must finish and save
+        # the new level before it closes its connection and removes the cache.
+        scroll()
+        assert d.next_command() == (0xA0, b"")
+        menu.Event(quit_id, "clicked", dbus.Int32(0, variant_level=1), 0, timeout=3)
+        d.reply(0xA0)
+        assert d.next_command() == (0xA2, bytes([11]))
+        d.reply(0xA2)
+        assert proc.wait(timeout=5) == 0
+        assert "sidetone=60\n" in config.read_text()
+        assert not status.exists()
+        with (root / "runtime/tray.lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        client.close()
     finally:
-        proc.terminate()
+        proc.kill()
         proc.wait(timeout=5)
         d.close()
+
+
+def exercise_bus_loss(binary, root):
+    # Only stop our own private daemon. The outer session runs the other tests.
+    with subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+                          stdout=subprocess.PIPE, text=True) as daemon:
+        try:
+            address = daemon.stdout.readline().strip()
+            private = dbus.bus.BusConnection(address)
+            private.set_exit_on_disconnect(False)
+            private.request_name("org.kde.StatusNotifierWatcher")
+            host = Watcher(private, "/StatusNotifierWatcher")
+            runtime = root / "private"
+            env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address,
+                       GSP370_STATE_DIR=str(runtime), GSP370_TEXT_COLOR="255,255,255",
+                       XDG_CONFIG_HOME=str(runtime))
+            proc = subprocess.Popen([binary, "-d", "/dev/gsp370-test-missing"], env=env)
+            try:
+                deadline = time.monotonic() + 5
+                while not (host.service and (runtime / "status").exists()):
+                    assert proc.poll() is None and time.monotonic() < deadline
+                    time.sleep(0.02)
+                daemon.terminate()
+                assert proc.wait(timeout=5) == 0
+                assert not (runtime / "status").exists()
+            finally:
+                proc.kill()
+                proc.wait()
+        finally:
+            daemon.terminate()
 
 
 if __name__ == "__main__":
@@ -116,4 +185,5 @@ if __name__ == "__main__":
     threading.Thread(target=loop.run, daemon=True).start()
     with tempfile.TemporaryDirectory() as tmp:
         exercise(sys.argv[1], Path(tmp))
+        exercise_bus_loss(sys.argv[1], Path(tmp))
     print("PASS tray session")

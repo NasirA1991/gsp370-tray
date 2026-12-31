@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.4.1 — 2026-12-30
+
+- Report serial hangups promptly and recognize dongles removed during discovery.
+- Finish the current operation on Quit, clear the cached reading and release the
+  tray lock. Exit cleanly if the session bus closes.
+- Reuse the session connection for theme queries and limit portal calls to two seconds.
+- Store Flatpak status and lock files under the shared app runtime directory.
+- Fix Plasma refresh retries, missing executable feedback and duplicate status
+  probes when several versions are installed.
+- Include the Noto Sans font license in AppImage and Flatpak builds.
+
 ## 2.4.0 — 2026-12-28
 
 - Replace Headphone dial with **Headband** in the tray and Plasma widget.

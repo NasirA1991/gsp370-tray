@@ -22,14 +22,24 @@ use std::{
         fd::AsRawFd,
         unix::fs::{OpenOptionsExt, PermissionsExt},
     },
-    sync::mpsc,
-    thread,
+    sync::{mpsc, LazyLock},
+    time::Duration,
 };
 use tray::{serial_loop, AppTray};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const APP_ID: &str = "gsp370-tray";
 const FLATPAK_APP_ID: &str = "io.github.NasirA1991.Gsp370Tray";
+
+// Reuse the portal connection to observe the lifetime of the session bus.
+// Losing just the panel or watcher should still allow ksni to re-register.
+static SESSION_BUS: LazyLock<zbus::Result<zbus::Connection>> = LazyLock::new(|| {
+    zruntime::block_on(
+        zbus::connection::Builder::session()
+            .method_timeout(Duration::from_secs(2))
+            .build(),
+    )
+});
 
 enum Probe {
     Connected { battery: u8, path: String },
@@ -116,8 +126,14 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let _ = status::write("unknown", None, None);
 
+    let bus = match &*SESSION_BUS {
+        Ok(bus) => bus,
+        Err(error) => {
+            eprintln!("gsp370-tray: cannot connect to session bus: {error}");
+            std::process::exit(1);
+        }
+    };
     let config = load_config();
     let (tx, rx) = mpsc::channel();
     let tray = AppTray::new(tx.clone(), &config);
@@ -133,12 +149,18 @@ fn main() {
         }
     };
 
-    hotplug::watch(tx);
-
-    thread::spawn(move || serial_loop(rx, handle, config, device));
-
-    loop {
-        thread::park();
+    let _ = status::write("unknown", None, None);
+    hotplug::watch(tx.clone());
+    let _bus_monitor = zruntime::spawn(async move {
+        bus.closed().await;
+        let _ = tx.send(tray::Command::Quit);
+    });
+    serial_loop(rx, handle, config, device);
+    // Remove our cache before releasing the instance lock.
+    if let Err(error) = fs::remove_file(status::status_path()) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("gsp370-tray: cannot clear status: {error}");
+        }
     }
 }
 #[cfg(test)]

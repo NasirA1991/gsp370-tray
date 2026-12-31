@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "gsp370-tray"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "ab_glyph",
  "ksni",

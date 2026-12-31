@@ -338,11 +338,11 @@ While running, the tray writes a small cache to:
 $XDG_RUNTIME_DIR/gsp370-tray/status
 ```
 
+Flatpak uses `$XDG_RUNTIME_DIR/app/$FLATPAK_ID/gsp370-tray/status`.
 The fallback is `~/.cache/gsp370-tray/status`, or
 `$GSP370_STATE_DIR/status` when the override is set. The tray and the Plasma
-widget use this file to avoid opening the serial port concurrently. Entries
-older than 90 seconds are ignored, so the widget can probe directly after the
-tray exits.
+widget use this file to avoid opening the serial port concurrently. Quit removes the cache immediately. If the tray crashes,
+readers ignore entries older than 90 seconds.
 
 The cache is an implementation detail. Use `gsp370-tray --status` rather than
 reading it directly. Do not edit the file while the tray is running.

@@ -97,6 +97,20 @@ def test_battery(binary: str) -> None:
         dongle.close()
 
 
+def test_disconnect(binary: str) -> None:
+    dongle = FakeDongle()
+    try:
+        with subprocess.Popen([binary, "--probe", "-d", dongle.path],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+            assert dongle.next_command() == (0x9C, b"")
+            os.close(dongle.master)
+            dongle.master = -1
+            out, err = proc.communicate(timeout=1)
+            assert proc.returncode == 1 and "status=ReadFailed" in out, (out, err)
+    finally:
+        dongle.close()
+
+
 def test_headset_off(binary: str) -> None:
     dongle = FakeDongle()
     try:
@@ -314,6 +328,7 @@ def main() -> int:
 
     for test in (
         test_battery,
+        test_disconnect,
         test_headset_off,
         test_sidetone,
         test_sidetone_off,

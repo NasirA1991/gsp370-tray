@@ -206,7 +206,10 @@ PlasmoidItem {
         engine: "executable"
         connectedSources: []
         onNewData: (source, data) => {
-            let state = "unknown";
+            // Missing executables and empty output must remain visible.
+            let state = "error";
+            let style = "digits";
+            let color = "color";
             let value = -1;
             String(data["stdout"] ?? "").split("\n").forEach(line => {
                 const separator = line.indexOf("=");
@@ -223,11 +226,20 @@ PlasmoidItem {
                         value = parsed;
                     }
                 } else if (key === "icon_style") {
-                    root.iconStyle = ["headband", "headset", "headset-dial", "dial"].includes(text.toLowerCase()) ? "headband" : "digits";
+                    style = ["headband", "headset", "headset-dial", "dial"].includes(text.toLowerCase()) ? "headband" : "digits";
                 } else if (key === "icon_color") {
-                    root.iconColor = (text === "light" || text === "dark") ? text : "color";
+                    const mode = text.toLowerCase();
+                    if (["light", "white"].includes(mode)) {
+                        color = "light";
+                    } else if (["dark", "black"].includes(mode)) {
+                        color = "dark";
+                    } else if (["color", "colour"].includes(mode)) {
+                        color = "color";
+                    }
                 }
             });
+            root.iconStyle = style;
+            root.iconColor = color;
             root.linkState = state;
             root.percent = state === "on" && value >= 0 && value <= 100 ? value : -1;
             root.busy = false;
@@ -255,7 +267,12 @@ PlasmoidItem {
         interval: 15000
         repeat: false
         running: root.busy
-        onTriggered: root.busy = false
+        onTriggered: {
+            batterySource.disconnectSource(root.statusCommand);
+            root.linkState = "error";
+            root.percent = -1;
+            root.busy = false;
+        }
     }
 
     Component.onCompleted: {
@@ -266,11 +283,13 @@ PlasmoidItem {
         themeSource.connectSource("kreadconfig6 --file kdeglobals --group Colors:Window --key BackgroundNormal");
     }
 
+    readonly property string statusCommand: "sh -c 'for p in \"$HOME/.local/bin/gsp370-tray\" /usr/bin/gsp370-tray /usr/local/bin/gsp370-tray; do if [ -x \"$p\" ]; then \"$p\" --status; break; fi; done; cfg=\"${XDG_CONFIG_HOME:-$HOME/.config}/gsp370-tray/config\"; [ -r \"$cfg\" ] && grep -E \"^(icon_style|icon_color)=\" \"$cfg\"; true'"
+
     function refresh() {
         if (root.busy) {
             return;
         }
         root.busy = true;
-        batterySource.connectSource("sh -c 'for p in \"$HOME/.local/bin/gsp370-tray\" /usr/bin/gsp370-tray /usr/local/bin/gsp370-tray; do [ -x \"$p\" ] && \"$p\" --status && break; done; cfg=\"${XDG_CONFIG_HOME:-$HOME/.config}/gsp370-tray/config\"; [ -r \"$cfg\" ] && grep -E \"^(icon_style|icon_color)=\" \"$cfg\"; true'");
+        batterySource.connectSource(root.statusCommand);
     }
 }
