@@ -96,11 +96,12 @@ pub fn read() -> Option<Status> {
     read_at(&status_path())
 }
 
+pub(crate) fn cache_age(path: &Path) -> Option<Duration> {
+    fs::metadata(path).ok()?.modified().ok()?.elapsed().ok()
+}
+
 fn read_at(path: &Path) -> Option<Status> {
-    let metadata = fs::metadata(path).ok()?;
-    let modified = metadata.modified().ok()?;
-    let age = SystemTime::now().duration_since(modified).ok()?;
-    if age > MAX_AGE {
+    if cache_age(path)? > MAX_AGE {
         return None;
     }
     parse(&fs::read_to_string(path).ok()?)

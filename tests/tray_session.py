@@ -96,14 +96,27 @@ def exercise(binary, root):
 
     try:
         # The first automatic colour lookup must time out before this probe.
-        battery(80)
-        sidetone(9)
-        battery(80)  # no second restore on a connected poll
+        battery(85)
+        # A newer headset-off reply during restore supersedes the battery sample.
+        assert d.next_command() == (0xA0, b"")
+        d.reply(0xA0, 0x0C)
+        assert d.next_command(4) == (0x9C, b"")
+        status = root / "runtime/status"
+        assert "state=off" in status.read_text(), status.read_text()
+        d.reply(0x9C, 0, bytes([80]))
+        sidetone(9)  # retry on the next connection
+        # Simulate wall time advancing across suspend without advancing the
+        # worker's monotonic clock. The first unchanged probe must refresh it.
+        assert d.next_command() == (0x9C, b"")
+        expired = time.time() - 120
+        os.utime(status, (expired, expired))
+        d.reply(0x9C, 0, bytes([80]))
+        assert d.next_command() == (0x9C, b"")  # no second restore
+        assert status.stat().st_mtime > expired + 90
         assert not portal.stall_next
-        battery(None)
+        d.reply(0x9C, 0x0C)
         battery(79)
         sidetone(9)
-        status = root / "runtime/status"
         deadline = time.monotonic() + 3
         while "battery=79" not in status.read_text() or notifications.pending_reply is None:
             assert time.monotonic() < deadline
@@ -131,21 +144,47 @@ def exercise(binary, root):
         client.set_exit_on_disconnect(False)
         menu = dbus.Interface(client.get_object(watcher.service, "/MenuBar"),
                               "com.canonical.dbusmenu")
-        _, layout = menu.GetLayout(0, 1, ["label"], timeout=3)
-        quit_id = next(item[0] for item in layout[2] if item[1].get("label") == "Quit")
-        # Queue a burst during a probe. Only one follow-up may precede Scroll.
+
+        def click(label):
+            _, layout = menu.GetLayout(0, -1, ["label"], timeout=3)
+            items = [layout]
+            while items:
+                item, props, children = items.pop()
+                if props.get("label") == label:
+                    menu.Event(item, "clicked", dbus.Int32(0, variant_level=1), 0, timeout=3)
+                    return
+                items.extend(children)
+            raise AssertionError(f"Missing menu item: {label}")
+
         tray = dbus.Interface(client.get_object(watcher.service, "/StatusNotifierItem"),
                               "org.kde.StatusNotifierItem")
+        # Keep the serial worker busy so both clicks use the old Headband menu.
         assert d.next_command() == (0x9C, b"")
+        click("Headband")
+        d.reply(0x9C, 0, bytes([78]))
+        assert d.next_command() == (0x9C, b"")
+        # A battery-only change must bypass the 40-second throttle.
+        assert "battery=78" in status.read_text()
+        written = status.stat().st_mtime_ns
+        assert "icon_style=headband\n" in config.read_text()
+        click("Digits")
+        click("Colour (follows battery)")
+        d.reply(0x9C, 0, bytes([78]))
+        assert d.next_command() == (0x9C, b"")
+        assert status.stat().st_mtime_ns == written
+        assert "icon_style=digits\n" in config.read_text()
+        assert "icon_color=light\n" in config.read_text()
+
+        # Queue a burst during a probe. Only one follow-up may precede Scroll.
         for _ in range(5):
             tray.SecondaryActivate(0, 0, timeout=2)
         scroll()
-        d.reply(0x9C, 0, bytes([79]))
-        battery(79)
+        d.reply(0x9C, 0, bytes([78]))
+        battery(78)
         # Quit between the two device commands. The tray must finish and save
         # the new level before it closes its connection and removes the cache.
         assert d.next_command() == (0xA0, b"")
-        menu.Event(quit_id, "clicked", dbus.Int32(0, variant_level=1), 0, timeout=3)
+        click("Quit")
         d.reply(0xA0)
         assert d.next_command() == (0xA2, bytes([11]))
         d.reply(0xA2)

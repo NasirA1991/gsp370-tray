@@ -63,21 +63,12 @@ struct StatusKey {
     device: String,
 }
 
-fn should_write_status(
-    previous: Option<&(StatusKey, Instant)>,
-    current: &StatusKey,
-    poll_interval: Duration,
-    now: Instant,
-) -> bool {
-    match previous {
-        Some((last_key, last_written)) => {
-            let age = now.saturating_duration_since(*last_written);
-            last_key != current
-                || age >= STATUS_REFRESH_INTERVAL
-                || age + poll_interval + STATUS_POLL_MARGIN >= status::MAX_AGE
-        }
-        None => true,
-    }
+fn should_refresh_status(age: Option<Duration>, poll_interval: Duration) -> bool {
+    // A missing file or a clock jump into the past also requires a rewrite.
+    age.is_none_or(|age| {
+        age >= STATUS_REFRESH_INTERVAL
+            || age + poll_interval + STATUS_POLL_MARGIN >= status::MAX_AGE
+    })
 }
 
 pub(crate) fn theme_for(mode: IconColorMode) -> [u8; 3] {
@@ -534,7 +525,7 @@ struct ProbeState {
     last_battery: Option<u8>,
     low_notified: u8,
     previous: Option<ProbeView>,
-    last_status: Option<(StatusKey, Instant)>,
+    last_status: Option<StatusKey>,
     next_color: Option<[u8; 3]>,
 }
 
@@ -594,29 +585,20 @@ fn update_from_probe(
         Probe::Error(error) => (TrayState::Error, None, error, String::new()),
     };
 
-    let now = Instant::now();
     let status_key = StatusKey {
         state,
         battery,
         device: device_path,
     };
-    if should_write_status(
-        probe_state.last_status.as_ref(),
-        &status_key,
-        config.poll_interval(state),
-        now,
-    ) && status::write(
-        state_name(state),
-        battery,
-        if status_key.device.is_empty() {
-            None
-        } else {
-            Some(&status_key.device)
-        },
-    )
-    .is_ok()
-    {
-        probe_state.last_status = Some((status_key, now));
+    // Use the same wall-clock age as --status. Instant pauses during suspend.
+    let refresh = probe_state.last_status.as_ref() != Some(&status_key)
+        || should_refresh_status(
+            status::cache_age(&status::status_path()),
+            config.poll_interval(state),
+        );
+    let device = (!status_key.device.is_empty()).then_some(status_key.device.as_str());
+    if refresh && status::write(state_name(state), battery, device).is_ok() {
+        probe_state.last_status = Some(status_key);
     }
     let text_color = probe_state
         .next_color
@@ -730,6 +712,10 @@ pub(crate) fn serial_loop(
                     });
                 }
                 Command::SetIconColor(mode) => {
+                    // The click can come from the old menu while a style change is queued.
+                    if !icon_color_modes(config.icon_style).contains(&mode) {
+                        continue;
+                    }
                     probe_state.previous = None;
                     probe_state.next_color = None;
                     let text_color = theme_for(mode);
@@ -825,10 +811,12 @@ pub(crate) fn serial_loop(
                 Probe::Off | Probe::NoDevice(_) => connected = false,
                 _ => {}
             }
+            // Theme lookup and tray updates must not extend the cache refresh deadline.
+            let polled_at = Instant::now();
             let Some(state) = update_from_probe(&handle, outcome, &config, &mut probe_state) else {
                 break;
             };
-            next_poll = Instant::now() + config.poll_interval(state);
+            next_poll = polled_at + config.poll_interval(state);
         }
     }
     handle.shutdown().wait();
@@ -877,79 +865,25 @@ mod tests {
     }
 
     #[test]
-    fn status_write_throttle_respects_changes_and_interval() {
-        let start = Instant::now();
-        let connected = StatusKey {
-            state: TrayState::Connected,
-            battery: Some(80),
-            device: "/dev/ttyACM0".into(),
-        };
-        let lower = StatusKey {
-            state: TrayState::Connected,
-            battery: Some(79),
-            device: "/dev/ttyACM0".into(),
-        };
-        let off = StatusKey {
-            state: TrayState::Off,
-            battery: None,
-            device: String::new(),
-        };
-
+    fn unchanged_status_refresh_uses_file_age() {
         let short_poll = Duration::from_secs(10);
-        assert!(should_write_status(None, &connected, short_poll, start));
-        let last = (connected, start);
-        let same = StatusKey {
-            state: TrayState::Connected,
-            battery: Some(80),
-            device: "/dev/ttyACM0".into(),
-        };
-        assert!(!should_write_status(
-            Some(&last),
-            &same,
-            short_poll,
-            start + STATUS_REFRESH_INTERVAL - Duration::from_secs(1)
+        assert!(should_refresh_status(None, short_poll));
+        assert!(!should_refresh_status(
+            Some(STATUS_REFRESH_INTERVAL - Duration::from_secs(1)),
+            short_poll
         ));
-        assert!(should_write_status(
-            Some(&last),
-            &same,
-            short_poll,
-            start + STATUS_REFRESH_INTERVAL
+        assert!(should_refresh_status(
+            Some(STATUS_REFRESH_INTERVAL),
+            short_poll
         ));
-        assert!(should_write_status(
-            Some(&last),
-            &lower,
-            short_poll,
-            start + Duration::from_secs(5)
-        ));
-        assert!(should_write_status(
-            Some(&last),
-            &off,
-            short_poll,
-            start + Duration::from_secs(5)
-        ));
+        assert!(should_refresh_status(Some(status::MAX_AGE), short_poll));
     }
 
     #[test]
     fn refresh_keeps_cache_fresh_until_next_poll() {
-        let start = Instant::now();
-        let last = (
-            StatusKey {
-                state: TrayState::Connected,
-                battery: Some(83),
-                device: "/dev/ttyACM0".into(),
-            },
-            start,
-        );
-        let poll = Config::default().poll_interval(last.0.state);
-        // A manual refresh restarts the connected poll timer, even if unchanged.
-        let refresh = |age, interval| {
-            should_write_status(
-                Some(&last),
-                &last.0,
-                interval,
-                start + Duration::from_secs(age),
-            )
-        };
+        let poll = Config::default().poll_interval(TrayState::Connected);
+        let refresh =
+            |age, interval| should_refresh_status(Some(Duration::from_secs(age)), interval);
         assert!(!refresh(5, poll));
         assert!(refresh(33, poll));
         assert!(refresh(15, Duration::from_secs(75)));

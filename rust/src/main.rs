@@ -73,6 +73,11 @@ fn probe_with_restore(
         Ok(battery) => {
             let restore_error =
                 restore_sidetone.and_then(|percent| device.set_sidetone(percent).err());
+            // A later disconnect supersedes the battery sample. Leave restore
+            // armed for the next connection instead of publishing stale data.
+            if matches!(&restore_error, Some(err) if err.code == ErrorCode::HeadsetOff) {
+                return (Probe::Off, None);
+            }
             (
                 Probe::Connected {
                     battery,

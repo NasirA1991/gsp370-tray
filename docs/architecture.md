@@ -103,7 +103,9 @@ information is unchanged, except on permission errors where guidance depends
 on the installed udev rule. Changes to sidetone and autostart invalidate the
 previous display so temporary messages clear on the next probe. On reconnect
 with `restore_sidetone` enabled, the battery query and sidetone restore share
-one open device session and advisory lock.
+one open device session and advisory lock. If the headset reports that it
+switched off during restore, the tray discards the earlier battery reading
+and retries restoration on the next connection.
 
 The hotplug listener ignores `/dev/ttyACM*` uevents that carry a different
 USB vendor/product ID than `1395:009a`, while keeping minimal events that omit
@@ -159,11 +161,13 @@ the file sync used for config, history and autostart writes.
 
 The tray writes changes immediately. For unchanged readings, it skips the
 write only if the last write was less than 40 seconds ago and the next poll
-is due more than five seconds before expiry. This accounts for manual
-refreshes that restart the poll timer. Intervals of 90 seconds or more can
-still let the cache expire between polls. `--status` reads a fresh entry and
-otherwise probes; `--device` or a nonempty `GSP370_TTY` bypasses the cache because an
-explicit device may differ from the cached one.
+is due more than five seconds before expiry. The tray and `--status` both
+use the file modification time, so time spent suspended counts toward expiry.
+The poll interval starts when the probe finishes, before theme lookup and
+tray updates. Long operations or intervals of 90 seconds or more can still
+let the cache expire between polls. In that case `--status` probes directly.
+An explicit `--device` or nonempty `GSP370_TTY` bypasses the cache because
+the requested device may differ from the cached one.
 
 ## Icons and theme
 
@@ -188,7 +192,8 @@ process. Fixed monochrome palettes skip theme lookups. Automatic Digits
 chooses its monochrome palette once at startup. Colour Headband checks the
 theme on subsequent polls. When the user changes style or palette, the
 worker resolves the theme first and publishes the new settings together so
-the previous icon stays visible during a slow portal call.
+the previous icon stays visible during a slow portal call. The worker ignores
+a queued palette selection if the current style no longer offers it.
 
 The arch uses the state accent: green for a normal charge,
 amber at 21–40 %, orange at 11–20 %, red at 10 % or less, and muted grey when
