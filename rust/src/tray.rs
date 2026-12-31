@@ -22,6 +22,8 @@ use std::{
 };
 
 const STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(40);
+// Allow time for theme lookup and serial I/O around the next scheduled poll.
+const STATUS_POLL_MARGIN: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub(crate) enum Command {
@@ -64,12 +66,15 @@ struct StatusKey {
 fn should_write_status(
     previous: Option<&(StatusKey, Instant)>,
     current: &StatusKey,
+    poll_interval: Duration,
     now: Instant,
 ) -> bool {
     match previous {
         Some((last_key, last_written)) => {
+            let age = now.saturating_duration_since(*last_written);
             last_key != current
-                || now.saturating_duration_since(*last_written) >= STATUS_REFRESH_INTERVAL
+                || age >= STATUS_REFRESH_INTERVAL
+                || age + poll_interval + STATUS_POLL_MARGIN >= status::MAX_AGE
         }
         None => true,
     }
@@ -406,13 +411,7 @@ impl ksni::Tray for AppTray {
                             } else {
                                 IconStyle::Headband
                             };
-                            this.icon_color = icon_color_after_style_change(
-                                this.icon_style,
-                                style,
-                                this.icon_color,
-                                this.text_color,
-                            );
-                            this.icon_style = style;
+                            // Publish the style and resolved theme together in the worker.
                             let _ = this.tx.send(Command::SetIconStyle(style));
                         }),
                         options: style_options,
@@ -428,7 +427,6 @@ impl ksni::Tray for AppTray {
                             let Some(&mode) = icon_color_modes(this.icon_style).get(index) else {
                                 return;
                             };
-                            this.icon_color = mode;
                             let _ = this.tx.send(Command::SetIconColor(mode));
                         }),
                         options: color_options,
@@ -602,17 +600,21 @@ fn update_from_probe(
         battery,
         device: device_path,
     };
-    if should_write_status(probe_state.last_status.as_ref(), &status_key, now)
-        && status::write(
-            state_name(state),
-            battery,
-            if status_key.device.is_empty() {
-                None
-            } else {
-                Some(&status_key.device)
-            },
-        )
-        .is_ok()
+    if should_write_status(
+        probe_state.last_status.as_ref(),
+        &status_key,
+        config.poll_interval(state),
+        now,
+    ) && status::write(
+        state_name(state),
+        battery,
+        if status_key.device.is_empty() {
+            None
+        } else {
+            Some(&status_key.device)
+        },
+    )
+    .is_ok()
     {
         probe_state.last_status = Some((status_key, now));
     }
@@ -893,7 +895,8 @@ mod tests {
             device: String::new(),
         };
 
-        assert!(should_write_status(None, &connected, start));
+        let short_poll = Duration::from_secs(10);
+        assert!(should_write_status(None, &connected, short_poll, start));
         let last = (connected, start);
         let same = StatusKey {
             state: TrayState::Connected,
@@ -903,24 +906,97 @@ mod tests {
         assert!(!should_write_status(
             Some(&last),
             &same,
+            short_poll,
             start + STATUS_REFRESH_INTERVAL - Duration::from_secs(1)
         ));
         assert!(should_write_status(
             Some(&last),
             &same,
+            short_poll,
             start + STATUS_REFRESH_INTERVAL
         ));
         assert!(should_write_status(
             Some(&last),
             &lower,
+            short_poll,
             start + Duration::from_secs(5)
         ));
         assert!(should_write_status(
             Some(&last),
             &off,
+            short_poll,
             start + Duration::from_secs(5)
         ));
     }
+
+    #[test]
+    fn refresh_keeps_cache_fresh_until_next_poll() {
+        let start = Instant::now();
+        let last = (
+            StatusKey {
+                state: TrayState::Connected,
+                battery: Some(83),
+                device: "/dev/ttyACM0".into(),
+            },
+            start,
+        );
+        let poll = Config::default().poll_interval(last.0.state);
+        // A manual refresh restarts the connected poll timer, even if unchanged.
+        let refresh = |age, interval| {
+            should_write_status(
+                Some(&last),
+                &last.0,
+                interval,
+                start + Duration::from_secs(age),
+            )
+        };
+        assert!(!refresh(5, poll));
+        assert!(refresh(33, poll));
+        assert!(refresh(15, Duration::from_secs(75)));
+        assert!(refresh(1, status::MAX_AGE));
+    }
+
+    #[test]
+    fn menu_keeps_current_icon_until_worker_resolves_theme() {
+        use ksni::Tray as _;
+        let (tx, rx) = mpsc::channel();
+        let config = Config {
+            icon_color: IconColorMode::Dark,
+            ..Config::default()
+        };
+        let ink = config.icon_color.ink().unwrap();
+        let mut tray = AppTray::new(tx, &config, ink);
+        let menu = tray.menu();
+        let submenu = menu
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Submenu(menu) if menu.label == "Tray icon" => Some(menu),
+                _ => None,
+            })
+            .unwrap();
+        let MenuItem::RadioGroup(style) = &submenu.submenu[0] else {
+            panic!()
+        };
+        let MenuItem::RadioGroup(color) = &submenu.submenu[2] else {
+            panic!()
+        };
+        // With no worker consuming commands the portal lookup is still pending.
+        (style.select)(&mut tray, 1, None);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Command::SetIconStyle(IconStyle::Headband))
+        ));
+        assert_eq!(tray.icon_style, IconStyle::Digits);
+        assert_eq!(tray.icon_color, IconColorMode::Dark);
+        (color.select)(&mut tray, 0, None);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Command::SetIconColor(IconColorMode::Light))
+        ));
+        assert_eq!(tray.icon_color, IconColorMode::Dark);
+        assert_eq!(tray.text_color, ink);
+    }
+
     #[test]
     fn sidetone_index_tracks_nearest_menu_step() {
         assert_eq!(sidetone_index_for(0), 0);

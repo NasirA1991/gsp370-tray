@@ -11,7 +11,7 @@
 - Reuse the open device session for battery query and sidetone restore on
   reconnect.
 - Keep status cache writes atomic without forcing a disk flush on each poll,
-  and throttle unchanged cache rewrites to 40-second intervals.
+  and skip redundant writes when the cache can stay fresh until the next poll.
 - Fix a brief icon-palette flash when switching styles from the tray menu.
 
 ## 2.4.1 — 2026-12-30

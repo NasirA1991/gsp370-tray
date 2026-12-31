@@ -155,11 +155,13 @@ The directory is created user-private (mode `0700`). `status` contains
 `version=1`, `state`, optional `battery` and optional `device`; entries older
 than 90 seconds are ignored. Writes go through a private temporary file and
 `rename`, so readers never see a truncated file. The volatile cache skips
-the file sync used for config, history and autostart writes, and unchanged
-entries are rewritten at most every 40 seconds so they stay fresh within the
-90-second limit.
+the file sync used for config, history and autostart writes.
 
-The tray writes the cache after each probe. `--status` reads a fresh entry and
+The tray writes changes immediately. For unchanged readings, it skips the
+write only if the last write was less than 40 seconds ago and the next poll
+is due more than five seconds before expiry. This accounts for manual
+refreshes that restart the poll timer. Intervals of 90 seconds or more can
+still let the cache expire between polls. `--status` reads a fresh entry and
 otherwise probes; `--device` or a nonempty `GSP370_TTY` bypasses the cache because an
 explicit device may differ from the cached one.
 
@@ -184,7 +186,9 @@ The tray caches one set of pixmaps keyed by connection state, battery,
 foreground colour, style and palette, and parses the embedded font once per
 process. Fixed monochrome palettes skip theme lookups. Automatic Digits
 chooses its monochrome palette once at startup. Colour Headband checks the
-theme on subsequent polls.
+theme on subsequent polls. When the user changes style or palette, the
+worker resolves the theme first and publishes the new settings together so
+the previous icon stays visible during a slow portal call.
 
 The arch uses the state accent: green for a normal charge,
 amber at 21–40 %, orange at 11–20 %, red at 10 % or less, and muted grey when
