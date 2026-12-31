@@ -13,6 +13,7 @@ import time
 
 import dbus
 import dbus.service
+from dbus.mainloop import NULL_MAIN_LOOP
 from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
 
@@ -116,7 +117,7 @@ def exercise(binary, root):
         assert "another instance" in duplicate.stderr
         assert status.exists()
 
-        client = dbus.SessionBus(private=True)
+        client = dbus.SessionBus(private=True, mainloop=NULL_MAIN_LOOP)
         client.set_exit_on_disconnect(False)
         menu = dbus.Interface(client.get_object(watcher.service, "/MenuBar"),
                               "com.canonical.dbusmenu")
@@ -161,7 +162,8 @@ def exercise_bus_loss(binary, root):
                 deadline = time.monotonic() + 5
                 while not (host.service and (runtime / "status").exists()):
                     assert proc.poll() is None and time.monotonic() < deadline
-                    time.sleep(0.02)
+                    if not GLib.MainContext.default().iteration(False):
+                        time.sleep(0.01)
                 daemon.terminate()
                 assert proc.wait(timeout=5) == 0
                 assert not (runtime / "status").exists()
@@ -174,6 +176,10 @@ def exercise_bus_loss(binary, root):
 
 if __name__ == "__main__":
     DBusGMainLoop(set_as_default=True)
+    # Construct and dispatch the private connection on one thread. A running
+    # GLib loop can otherwise dispatch messages before dbus-python finishes setup.
+    with tempfile.TemporaryDirectory() as tmp:
+        exercise_bus_loss(sys.argv[1], Path(tmp))
     bus = dbus.SessionBus()
     name = dbus.service.BusName("org.kde.StatusNotifierWatcher", bus, do_not_queue=True)
     portal_name = dbus.service.BusName("org.freedesktop.portal.Desktop", bus, do_not_queue=True)
@@ -185,5 +191,4 @@ if __name__ == "__main__":
     threading.Thread(target=loop.run, daemon=True).start()
     with tempfile.TemporaryDirectory() as tmp:
         exercise(sys.argv[1], Path(tmp))
-        exercise_bus_loss(sys.argv[1], Path(tmp))
     print("PASS tray session")
