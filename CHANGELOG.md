@@ -3,15 +3,18 @@
 ## 2.5.0 — 2026-12-31
 
 - Reuse unchanged tray icons and skip theme lookups for fixed monochrome
-  colours. Apply style and colour changes together to prevent a brief flash.
+  colours.
+- Apply style and colour changes together to prevent a brief flash. Ignore
+  queued colour choices that the new style doesn't support.
 - Combine queued refresh requests and ignore unrelated USB serial devices
   when their vendor and product IDs are available.
-- Restore sidetone faster on reconnect by using the same serial connection
-  for the battery check and sidetone adjustment.
+- Restore sidetone faster on reconnect by sharing the battery check's serial
+  connection. If the headset switches off during restoration, show it as off
+  and retry when it reconnects.
 - Deliver notifications in the background so a slow notification service
   no longer delays sidetone controls.
-- Reduce disk writes while keeping battery status updates atomic for widgets
-  and scripts.
+- Reduce disk writes and refresh stale battery readings for widgets and
+  scripts on the first poll after the computer wakes from sleep.
 
 ## 2.4.1 — 2026-12-30
 
