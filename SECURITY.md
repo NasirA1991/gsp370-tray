@@ -12,7 +12,7 @@ the latest GitHub release.
 
 | Version | Supported |
 |---|---|
-| 2.4.x | Yes |
+| 2.5.x | Yes |
 | Earlier | No |
 
 ## Reporting a vulnerability

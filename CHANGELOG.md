@@ -1,18 +1,17 @@
 # Changelog
 
-## Unreleased
+## 2.5.0 — 2026-12-31
 
-- Reuse the last set of tray icons, parse the embedded font once, hoist
-  headband render constants, skip unchanged tray updates and stop querying
-  the theme on every monochrome poll.
-- Combine consecutive refresh requests, ignore unrelated USB ACM hotplug events
-  when USB IDs are present, and deliver notifications on a bounded background
-  queue so a slow desktop service does not hold up sidetone controls.
-- Reuse the open device session for battery query and sidetone restore on
-  reconnect.
-- Keep status cache writes atomic without forcing a disk flush on each poll,
-  and skip redundant writes when the cache can stay fresh until the next poll.
-- Fix a brief icon-palette flash when switching styles from the tray menu.
+- Reuse unchanged tray icons and skip theme lookups for fixed monochrome
+  colours. Apply style and colour changes together to prevent a brief flash.
+- Combine queued refresh requests and ignore unrelated USB serial devices
+  when their vendor and product IDs are available.
+- Restore sidetone faster on reconnect by using the same serial connection
+  for the battery check and sidetone adjustment.
+- Deliver notifications in the background so a slow notification service
+  no longer delays sidetone controls.
+- Reduce disk writes while keeping battery status updates atomic for widgets
+  and scripts.
 
 ## 2.4.1 — 2026-12-30
 

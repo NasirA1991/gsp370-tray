@@ -65,7 +65,7 @@ The AppImage bundles the tray binary, desktop entry, icon, AppStream metadata,
 udev rule and documentation in one file:
 
 ```bash
-VERSION=2.4.1
+VERSION=2.5.0
 curl -fLO "https://github.com/NasirA1991/gsp370-tray/releases/download/v$VERSION/gsp370-tray-$VERSION-x86_64.AppImage"
 curl -fLO "https://github.com/NasirA1991/gsp370-tray/releases/download/v$VERSION/SHA256SUMS"
 sha256sum -c --ignore-missing SHA256SUMS
@@ -90,7 +90,7 @@ uninstall, quit the tray, disable **Start at login**, and delete the AppImage.
 Install the local bundle for the current user:
 
 ```bash
-VERSION=2.4.1
+VERSION=2.5.0
 curl -fLO "https://github.com/NasirA1991/gsp370-tray/releases/download/v$VERSION/gsp370-tray-$VERSION-x86_64.flatpak"
 flatpak install --user "./gsp370-tray-$VERSION-x86_64.flatpak"
 flatpak run io.github.NasirA1991.Gsp370Tray
