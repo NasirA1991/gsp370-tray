@@ -2,6 +2,7 @@
 
 ## 2.4.1 — 2026-12-30
 
+- Upgrade zbus to 6.10.0 to address RUSTSEC-2026-0740.
 - Report serial hangups promptly and recognize dongles removed during discovery.
 - Finish the current operation on Quit, clear the cached reading and release the
   tray lock. Exit cleanly if the session bus closes.
